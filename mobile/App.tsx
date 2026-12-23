@@ -29,6 +29,7 @@ import { navigationRef } from './src/navigation/rootRef';
 import { webLinking } from './src/navigation/web-linking';
 import type { RootStackParamList } from './src/navigation/types';
 import { AppShellProvider } from './src/navigation/Shell';
+import { ThemeInkHost } from './src/components/ThemeInk';
 import { RootTabs } from './src/navigation/RootTabs';
 import { VerifyGate } from './src/components/VerifyGate';
 import { PhotoCropHost } from './src/components/PhotoCropModal';
@@ -312,6 +313,7 @@ export default function App() {
           <ProfileRefreshGate />
         </ConvexAuthProvider>
       </I18nProvider>
+      <ThemeInkHost />
     </SafeAreaProvider>
   );
 }

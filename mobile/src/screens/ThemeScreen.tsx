@@ -1,10 +1,11 @@
 import { useTranslation } from '../lib/i18n';
 import { themeText, themeUi } from '../lib/i18n-theme';
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Pressable, ScrollView, Text, View } from 'react-native';
+import { Animated, Dimensions, Easing, Pressable, ScrollView, Text, View } from 'react-native';
 import { Check, Moon, Sun } from 'lucide-react-native';
-import { applyTheme, getThemeId, themes } from '../theme';
+import { getThemeId, themes } from '../theme';
 import { colors, fonts, nestedRadius } from '../theme';
+import { startThemeInk } from '../components/ThemeInk';
 import { easeOutSoft } from '../components/motion';
 import { Page } from '../navigation/Shell';
 import { GlassCard, PageHeader } from '../components/ui';
@@ -44,9 +45,9 @@ export function ThemeScreen() {
             <ThemeRow
               key={theme.id}
               active={active}
+              themeId={theme.id}
               accent={theme.accent}
               accentText={theme.accentText}
-              onPress={() => applyTheme(theme.id)}
             >
               <GlassCard
                 pad={14}
@@ -88,16 +89,44 @@ export function ThemeScreen() {
 function ThemeRow({
   children,
   active,
-  onPress,
+  themeId,
 }: {
   children: React.ReactNode;
   active: boolean;
+  themeId: string;
   accent: string;
   accentText: string;
-  onPress: () => void;
 }) {
   const scale = useRef(new Animated.Value(1)).current;
   const check = useRef(new Animated.Value(active ? 1 : 0)).current;
+  const box = useRef<any>(null);
+  const origin = useRef<{ x: number; y: number } | null>(null);
+
+  const measure = () => {
+    const node = box.current;
+    if (node?.measureInWindow) {
+      node.measureInWindow((x: number, y: number, w: number, h: number) => {
+        if (w > 0 && h > 0) origin.current = { x: x + w / 2, y: y + h / 2 };
+      });
+    }
+  };
+
+  const handlePress = () => {
+    if (origin.current) {
+      startThemeInk(themeId, origin.current);
+      return;
+    }
+    const win = Dimensions.get('window');
+    const center = { x: win.width / 2, y: win.height / 2 };
+    const node = box.current;
+    if (node?.measureInWindow) {
+      node.measureInWindow((x: number, y: number, w: number, h: number) => {
+        startThemeInk(themeId, w > 0 && h > 0 ? { x: x + w / 2, y: y + h / 2 } : center);
+      });
+      return;
+    }
+    startThemeInk(themeId, center);
+  };
   useEffect(() => {
     Animated.spring(check, {
       toValue: active ? 1 : 0,
@@ -110,8 +139,10 @@ function ThemeRow({
   return (
     <Animated.View style={{ transform: [{ scale }] }}>
       <Pressable
-        onPress={onPress}
+        ref={box as any}
+        onPress={handlePress}
         onPressIn={() => {
+          measure();
           Animated.spring(scale, { toValue: 0.975, damping: 14, stiffness: 360, mass: 0.5, useNativeDriver: true }).start();
         }}
         onPressOut={() => {
