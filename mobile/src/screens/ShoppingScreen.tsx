@@ -3,7 +3,7 @@ import { ActivityIndicator, Animated, Pressable, ScrollView, Text, TextInput, Vi
 import { Check, ChevronDown, ChevronUp, Plus, ShoppingCart, Trash2, UsersRound } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { colors, rgbaHelper } from '../theme';
+import { colors, mutedOn, readableText, rgbaHelper } from '../theme';
 import { Page } from '../navigation/Shell';
 import { EmptyState, PageHeader } from '../components/ui';
 import { useTranslation } from '../lib/i18n';
@@ -17,6 +17,7 @@ import {
   type LocalShoppingItem,
 } from '../lib/shopping-local';
 import { showNotice } from '../components/AppNotice';
+import { tr2 } from '../lib/hardcoded-l10n';
 import { AnimatedCheck } from '../components/motion';
 import { tabScrollHandler } from '../navigation/tab-scroll';
 import { newTempId } from '../lib/temp-entries';
@@ -41,7 +42,7 @@ const MIGRATION_KEY = 'spoonful:shopping-local-migrated';
 type Item = LocalShoppingItem & { shared?: boolean };
 
 export function ShoppingScreen() {
-  const { t, tn } = useTranslation();
+  const { t, tn, lang } = useTranslation();
   const rows = useQuery(api.shoppingList.list) as any[] | undefined;
   const addItem = useMutation(api.shoppingList.add);
   const addMany = useMutation(api.shoppingList.addMany);
@@ -62,6 +63,7 @@ export function ShoppingScreen() {
   const [synced, setSynced] = useState(false);
   const [name, setName] = useState('');
   const [doneOpen, setDoneOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(6);
   const draftReady = useRef(false);
   const migrated = useRef(false);
 
@@ -167,6 +169,34 @@ export function ShoppingScreen() {
 
   const total = items.length;
   const pct = total ? Math.round((doneItems.length / total) * 100) : 0;
+
+  // Long lists open one batch at a time: scrolling (or pulling) further down
+  // brings the next entries in, while the first cards move up with it.
+  const openGroups = useMemo(() => {
+    const out: { title: string; items: Item[] }[] = [];
+    let left = visibleCount;
+    for (const g of groups) {
+      if (left <= 0) break;
+      const list = g.items.slice(0, left);
+      left -= list.length;
+      out.push({ title: g.title, items: list });
+    }
+    return out;
+  }, [groups, visibleCount]);
+  const hiddenCount = Math.max(0, openItems.length - visibleCount);
+  const revealMore = () => setVisibleCount((v) => Math.min(openItems.length, v + 8));
+  const onListScroll = (e: any) => {
+    tabScrollHandler(e);
+    const ne = e?.nativeEvent;
+    if (!ne || hiddenCount <= 0) return;
+    const { contentOffset, contentSize, layoutMeasurement } = ne;
+    if (
+      contentOffset.y + layoutMeasurement.height >= contentSize.height - 150
+    ) {
+      revealMore();
+    }
+  };
+  const heroFg = readableText(colors.darkButton);
 
   const removeRealItem = (id: string) => {
     const op = setJournalOp({ ns: 'shopping', key: `shopping:id:${id}`, kind: 'shopping-remove', id });
@@ -287,8 +317,53 @@ export function ShoppingScreen() {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 64 }} keyboardShouldPersistTaps="handled" onScroll={tabScrollHandler} scrollEventThrottle={16}>
-        <PageHeader eyebrow={t('shopping.whatYouNeed')} title={t('shopping.title')} subtitle={`${openItems.length} ${tn('s.shopOpen', openItems.length)}`} />
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 64 }} keyboardShouldPersistTaps="handled" onScroll={onListScroll} scrollEventThrottle={16}>
+        <PageHeader
+          eyebrow={t('shopping.whatYouNeed')}
+          title={t('shopping.title')}
+          subtitle={`${openItems.length} ${tn('s.shopOpen', openItems.length)}`}
+          style={{ paddingBottom: 26, marginBottom: 16 }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TextInput
+              value={name}
+              onChangeText={setName}
+              placeholder={t('shopping.addItemPlaceholder')}
+              placeholderTextColor={mutedOn(colors.darkButton, heroFg, 0.66)}
+              selectionColor={heroFg}
+              onSubmitEditing={onAdd}
+              returnKeyType="done"
+              style={{
+                flex: 1,
+                borderRadius: 15,
+                borderWidth: 1,
+                borderColor: rgbaHelper(heroFg, 0.16),
+                backgroundColor: rgbaHelper(heroFg, 0.12),
+                paddingHorizontal: 14,
+                paddingVertical: 13,
+                fontSize: 15.5,
+                color: heroFg,
+              }}
+            />
+            <Pressable
+              onPress={onAdd}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.add')}
+              style={({ pressed }) => ({
+                width: 50,
+                height: 50,
+                borderRadius: 15,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: name.trim() ? heroFg : rgbaHelper(heroFg, 0.22),
+                opacity: pressed ? 0.8 : 1,
+                transform: [{ scale: pressed ? 0.95 : 1 }],
+              })}
+            >
+              <Plus size={22} color={colors.darkButton} strokeWidth={2.7} />
+            </Pressable>
+          </View>
+        </PageHeader>
 
         {!synced ? (
           <View style={{ paddingVertical: 18, alignItems: 'center' }}>
@@ -317,48 +392,11 @@ export function ShoppingScreen() {
           </View>
         ) : null}
 
-        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
-          <TextInput
-            value={name}
-            onChangeText={setName}
-            placeholder={t('shopping.addItemPlaceholder')}
-            placeholderTextColor={colors.textSecondary}
-            onSubmitEditing={onAdd}
-            returnKeyType="done"
-            style={{
-              flex: 1,
-              borderRadius: 14,
-              borderWidth: 1,
-              borderColor: colors.cardBorder,
-              backgroundColor: colors.card,
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              fontSize: 16,
-              color: colors.textPrimary,
-            }}
-          />
-          <Pressable
-            onPress={onAdd}
-            accessibilityRole="button"
-            accessibilityLabel={t('common.add')}
-            style={({ pressed }) => [{
-              width: 48,
-              borderRadius: 14,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: colors.accent,
-              opacity: pressed ? 0.8 : name.trim() ? 1 : 0.55,
-            }]}
-          >
-            <Plus size={22} color={colors.accentText} strokeWidth={2.6} />
-          </Pressable>
-        </View>
-
         {synced && !items.length ? (
           <EmptyState icon={<ShoppingCart size={22} color={colors.accentInk} />} title={t('shopping.emptyList')} body={t('s.shopEmptyBody')} />
         ) : null}
 
-        {groups.map((group) => (
+        {openGroups.map((group) => (
           <View
             key={group.title || 'own'}
             style={{ marginBottom: 10, borderRadius: 18, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.card, paddingHorizontal: 12, paddingVertical: 6 }}
@@ -372,10 +410,33 @@ export function ShoppingScreen() {
               </View>
             ) : null}
             {group.items.map((item) => (
-              <ItemRow key={item.id} item={item} onToggle={onToggle} onRemove={onRemove} />
+              <RevealRow key={item.id}>
+                <ItemRow item={item} onToggle={onToggle} onRemove={onRemove} />
+              </RevealRow>
             ))}
           </View>
         ))}
+
+        {hiddenCount > 0 ? (
+          <Pressable
+            onPress={revealMore}
+            accessibilityRole="button"
+            style={({ pressed }) => [
+              {
+                marginBottom: 10,
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+                borderRadius: 14, paddingVertical: 11,
+                backgroundColor: colors.surfaceMuted,
+                opacity: pressed ? 0.75 : 1,
+              },
+            ]}
+          >
+            <ChevronDown size={15} color={colors.textSecondary} strokeWidth={2.4} />
+            <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.textSecondary }}>
+              {tr2(`${hiddenCount} weitere`, `${hiddenCount} more`, lang)}
+            </Text>
+          </Pressable>
+        ) : null}
 
         {doneItems.length ? (
           <View style={{ marginTop: 4, borderRadius: 16, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.card, overflow: 'hidden' }}>
@@ -389,7 +450,9 @@ export function ShoppingScreen() {
             {doneOpen ? (
               <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
                 {doneItems.map((item) => (
-                  <ItemRow key={item.id} item={item} onToggle={onToggle} onRemove={onRemove} />
+                  <RevealRow key={item.id}>
+                    <ItemRow item={item} onToggle={onToggle} onRemove={onRemove} />
+                  </RevealRow>
                 ))}
                 <Pressable
                   onPress={clearDone}
@@ -404,6 +467,23 @@ export function ShoppingScreen() {
         ) : null}
       </ScrollView>
     </Page>
+  );
+}
+
+function RevealRow({ children }: { children: React.ReactNode }) {
+  const a = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.spring(a, { toValue: 1, damping: 18, stiffness: 210, mass: 0.8, useNativeDriver: true }).start();
+  }, [a]);
+  return (
+    <Animated.View
+      style={{
+        opacity: a,
+        transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+      }}
+    >
+      {children}
+    </Animated.View>
   );
 }
 
@@ -441,7 +521,7 @@ const ItemRow = React.memo(function ItemRow({ item, onToggle, onRemove }: { item
               }}
             />
           ) : null}
-          <AnimatedCheck checked={!!item.checked} size={22} color="#ffffff" circleColor={colors.success} />
+          <AnimatedCheck checked={!!item.checked} size={22} color={colors.accentText} circleColor={colors.accent} />
         </Animated.View>
         <Text
           numberOfLines={2}

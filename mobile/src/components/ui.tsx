@@ -216,7 +216,7 @@ export function Chip({
   icon?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
-  const activeBg = tone === 'rose' ? colors.rose : tone === 'green' ? colors.success : colors.accent;
+  const activeBg = tone === 'rose' ? colors.rose : colors.accent;
   const activeFg = tone === 'accent' ? colors.accentText : readableText(activeBg);
   const chip = (
     <View

@@ -120,20 +120,20 @@ function TabIcon({ name, focused, pressScale, pressed }: { name: RootTabScreenNa
   }, [focused, scale, glow]);
   const lift = pressScale.interpolate({ inputRange: [0, 1], outputRange: [0, -2] });
   return (
-    <View style={{ width: 44, height: 28, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: 46, height: 28, alignItems: 'center', justifyContent: 'center' }}>
       <Animated.View
         style={{
           position: 'absolute',
-          width: 42,
-          height: 26,
-          borderRadius: 13,
+          width: 44,
+          height: 28,
+          borderRadius: 14,
           backgroundColor: colors.accentSoft,
           opacity: glow,
           transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) }],
         }}
       />
       <Animated.View style={{ transform: [{ scale }, { translateY: lift }] }}>
-        <Icon size={21} strokeWidth={focused || pressed ? 2.5 : 2} color={focused ? colors.accentInk : colors.textSecondary} />
+        <Icon size={22} strokeWidth={focused || pressed ? 2.6 : 2.1} color={focused ? colors.accentInk : colors.textSecondary} />
       </Animated.View>
     </View>
   );
@@ -144,10 +144,11 @@ function TabLabel({ name, focused }: { name: RootTabScreenNames; focused: boolea
   return (
     <Text
       style={{
-        fontSize: 10,
-        fontWeight: focused ? '800' : '500',
+        fontSize: 12,
+        lineHeight: 15,
+        fontWeight: focused ? '800' : '600',
         color: focused ? colors.accentInk : colors.textSecondary,
-        marginTop: 3,
+        marginTop: 2,
       }}
       numberOfLines={1}
     >
@@ -254,7 +255,7 @@ function TabButton({
         pressed && !isTracker && { opacity: 0.85 },
       ]}
     >
-      <View style={{ alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 5, borderRadius: nestedRadius(18, 4) }}>
+      <View style={{ alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, paddingVertical: 3, borderRadius: nestedRadius(18, 4) }}>
         <View style={{ alignItems: 'center', justifyContent: 'center' }}>
           {isTracker && (holding || ringPct > 0) ? <HoldRing progress={ringPct} /> : null}
           <TabIcon name={name} focused={focused} pressScale={pressScale} pressed={holding} />
@@ -275,12 +276,13 @@ function ScrollableTabBar({
 }: any) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const itemW = Math.max(70, Math.round(width / 5));
+  const itemW = Math.max(80, Math.round(width / 5));
   const scrollRef = useRef<any>(null);
+  const bottomInset = Math.max(insets.bottom, 4);
 
   const indicatorX = useRef(new Animated.Value(state.index * itemW)).current;
   const shrink = useRef(new Animated.Value(0)).current;
-  const barHeight = useRef(new Animated.Value(64 + Math.max(insets.bottom, 4))).current;
+  const shrunkRef = useRef(false);
 
   useEffect(() => {
     onIndexSeen?.(state.index);
@@ -289,8 +291,8 @@ function ScrollableTabBar({
   useEffect(() => {
     Animated.spring(indicatorX, {
       toValue: state.index * itemW,
-      damping: 16,
-      stiffness: 190,
+      damping: 18,
+      stiffness: 200,
       mass: 0.7,
       useNativeDriver: true,
     }).start();
@@ -300,20 +302,31 @@ function ScrollableTabBar({
 
   useEffect(() => {
     const unsub = subscribeTabScroll((y) => {
-      const target = y > 28 ? 1 : y < 12 ? 0 : null;
-      if (target === null) return;
-      Animated.timing(shrink, { toValue: target, duration: 200, easing: easeOutSoft, useNativeDriver: false }).start();
+      // Hysteresis: one clean toggle per scroll direction, no flicker at the edge.
+      const next = y > 48 ? true : y < 14 ? false : shrunkRef.current;
+      if (next === shrunkRef.current) return;
+      shrunkRef.current = next;
+      Animated.spring(shrink, {
+        toValue: next ? 1 : 0,
+        damping: 20,
+        stiffness: 210,
+        mass: 0.75,
+        useNativeDriver: false,
+      }).start();
     });
     return unsub;
   }, [shrink]);
 
-  const pillW = Math.max(52, itemW - 16);
-  const pillH = shrink.interpolate({ inputRange: [0, 1], outputRange: [52, 44] });
-  const contentScale = shrink.interpolate({ inputRange: [0, 1], outputRange: [1, 0.9] });
+  const pillW = Math.max(56, itemW - 16);
+  const pillH = shrink.interpolate({ inputRange: [0, 1], outputRange: [53, 45] });
+  const contentScale = shrink.interpolate({ inputRange: [0, 1], outputRange: [1, 0.92] });
+  const barH = shrink.interpolate({
+    inputRange: [0, 1],
+    outputRange: [70 + bottomInset, 56 + bottomInset],
+  });
 
   return (
     <View
-      onLayout={(e) => onBarLayout?.(e.nativeEvent.layout.height)}
       style={{
         backgroundColor: colors.bottomBar,
         borderTopWidth: 1,
@@ -322,8 +335,9 @@ function ScrollableTabBar({
     >
       <Animated.View
         style={{
-          height: shrink.interpolate({ inputRange: [0, 1], outputRange: [62 + Math.max(insets.bottom, 4), 50 + Math.max(insets.bottom, 4)] }),
+          height: barH,
           overflow: 'hidden',
+          justifyContent: 'center',
         }}
       >
         <ScrollView
@@ -332,28 +346,28 @@ function ScrollableTabBar({
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{
             position: 'relative',
+            alignItems: 'center',
             paddingLeft: 6,
             paddingRight: 6,
-            paddingTop: 5,
-            paddingBottom: Math.max(insets.bottom, 4),
+            paddingBottom: bottomInset,
           }}
         >
           <Animated.View
             pointerEvents="none"
             style={{
               position: 'absolute',
-              top: 5,
+              top: 0,
               left: 0,
               width: pillW,
               height: pillH,
-              borderRadius: 18,
+              borderRadius: 16,
               backgroundColor: colors.accentSoft,
               borderWidth: 1,
               borderColor: colors.accentBorder,
               transform: [{ translateX: Animated.add(indicatorX, 6 + 8) }],
             }}
           />
-          <Animated.View style={{ flexDirection: 'row', transform: [{ scale: contentScale }] }}>
+          <Animated.View style={{ flexDirection: 'row', alignItems: 'center', transform: [{ scale: contentScale }] }}>
             {state.routes.map((route: any, index: number) => {
               const focused = state.index === index;
               const name = route.name as RootTabScreenNames;
@@ -562,22 +576,17 @@ function TrackerShortcuts({
 
 export function RootTabs() {
   const insets = useSafeAreaInsets();
-  const [barHeight, setBarHeight] = useState(64 + Math.max(insets.bottom, 4));
+  const barHeight = 70 + Math.max(insets.bottom, 4);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const lastIndex = useRef<number | null>(null);
 
   const tabBar = useMemo(
     () => (props: any) => {
-      const index = props.state.index;
-      void index;
       return (
         <ScrollableTabBar
           {...props}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onCloseShortcuts={() => setShortcutsOpen(false)}
-          onBarLayout={(h: number) => {
-            if (h > 0 && Math.abs(h - barHeight) > 1) setBarHeight(h);
-          }}
           onIndexSeen={(i: number) => {
             if (lastIndex.current !== null && lastIndex.current !== i) {
               resetTabScroll();
@@ -588,7 +597,7 @@ export function RootTabs() {
         />
       );
     },
-    [shortcutsOpen, barHeight],
+    [],
   );
 
   return (

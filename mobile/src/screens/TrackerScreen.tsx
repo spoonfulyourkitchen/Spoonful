@@ -26,6 +26,7 @@ import {
 } from '../lib/nutrition-profile';
 import { useTranslation } from '../lib/i18n';
 import { tabScrollHandler } from '../navigation/tab-scroll';
+import { easeOutSoft } from '../components/motion';
 
 function startOfDay(ts: number) {
   const d = new Date(ts);
@@ -154,14 +155,29 @@ export function TrackerScreen({ route }: any) {
   tabRef.current = tab;
   const fade = useRef(new Animated.Value(1)).current;
   const shift = useRef(new Animated.Value(0)).current;
+  const [tabBarW, setTabBarW] = useState(0);
+  const tabSlide = useRef(new Animated.Value(0)).current;
+  const tabIdx = tabKeys.indexOf(tab);
+  const SEG_GAP = 3;
+  const segW = tabBarW > 0 ? (tabBarW - 8 - SEG_GAP * 3) / 4 : 0;
+  useEffect(() => {
+    if (!segW) return;
+    Animated.spring(tabSlide, {
+      toValue: tabIdx * (segW + SEG_GAP),
+      damping: 20,
+      stiffness: 210,
+      mass: 0.75,
+      useNativeDriver: true,
+    }).start();
+  }, [tabIdx, segW, tabSlide]);
   const goTab = (next: 'meals' | 'water' | 'barcode' | 'weight', dir: number) => {
     if (next === tabRef.current) return;
     setTab(next);
     fade.setValue(0);
-    shift.setValue(dir * 40);
+    shift.setValue(dir * 26);
     Animated.parallel([
-      Animated.timing(fade, { toValue: 1, duration: 360, useNativeDriver: true }),
-      Animated.timing(shift, { toValue: 0, duration: 360, useNativeDriver: true }),
+      Animated.timing(fade, { toValue: 1, duration: 250, easing: easeOutSoft, useNativeDriver: true }),
+      Animated.timing(shift, { toValue: 0, duration: 250, easing: easeOutSoft, useNativeDriver: true }),
     ]).start();
   };
 
@@ -324,7 +340,7 @@ export function TrackerScreen({ route }: any) {
             </View>
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
               {[
-                { label: t('common.protein'), value: todayProtein, goal: proteinGoal, pct: proteinPct, color: colors.success },
+                { label: t('common.protein'), value: todayProtein, goal: proteinGoal, pct: proteinPct, color: colors.accent },
                 { label: t('common.carbs'), value: todayCarbs, goal: carbsGoal, pct: carbsPct, color: colors.cyan },
                 { label: t('common.fat'), value: todayFat, goal: fatGoal, pct: fatPct, color: colors.amber },
               ].map((m) => (
@@ -342,7 +358,45 @@ export function TrackerScreen({ route }: any) {
             </View>
         </PageHeader>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 14 }}>
+        <View
+          onLayout={(e) => {
+            const w = Math.round(e.nativeEvent.layout.width);
+            if (w > 0 && Math.abs(w - tabBarW) > 1) setTabBarW(w);
+          }}
+          accessibilityRole="tablist"
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: colors.cardBorder,
+            backgroundColor: colors.surfaceMuted,
+            padding: 4,
+            marginBottom: 14,
+          }}
+        >
+          {segW > 0 ? (
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: 4,
+                bottom: 4,
+                left: 4,
+                width: segW,
+                borderRadius: 14,
+                backgroundColor: colors.card,
+                borderWidth: 1,
+                borderColor: colors.cardBorder,
+                shadowColor: '#000000',
+                shadowOpacity: 0.1,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 3 },
+                elevation: 3,
+                transform: [{ translateX: tabSlide }],
+              }}
+            />
+          ) : null}
           {([
             { key: 'meals' as const, label: tr2('Mahlzeiten', 'Meals', lang), Icon: Flame },
             { key: 'water' as const, label: t('x.water'), Icon: Droplets },
@@ -354,14 +408,30 @@ export function TrackerScreen({ route }: any) {
               <Pressable
                 key={entry.key}
                 onPress={() => goTab(entry.key, tabKeys.indexOf(entry.key) > tabKeys.indexOf(tab) ? 1 : -1)}
-                style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 15, paddingVertical: 9, backgroundColor: active ? colors.textPrimary : colors.surfaceMuted, opacity: pressed ? 0.85 : 1 }]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={({ pressed }) => [
+                  {
+                    flex: 1,
+                    marginHorizontal: SEG_GAP / 2,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                    paddingVertical: 10,
+                    borderRadius: 14,
+                    opacity: pressed ? 0.75 : 1,
+                  },
+                ]}
               >
-                <entry.Icon size={14} color={active ? colors.card : colors.textSecondary} strokeWidth={2.4} />
-                <Text style={{ fontSize: 12.5, fontWeight: '800', color: active ? colors.card : colors.textSecondary }}>{entry.label}</Text>
+                <entry.Icon size={12} color={active ? colors.accentInk : colors.textSecondary} strokeWidth={active ? 2.6 : 2.2} />
+                <Text numberOfLines={1} style={{ fontSize: 10.5, fontWeight: active ? '800' : '700', color: active ? colors.textPrimary : colors.textSecondary }}>
+                  {entry.label}
+                </Text>
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
 
         <Animated.View style={{ opacity: fade, transform: [{ translateX: shift }] }}>
           {tab === 'meals' ? (

@@ -7,6 +7,7 @@ import {
   ScrollView,
   Share,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
@@ -21,7 +22,9 @@ import { easeOutSoft } from '../components/motion';
 import { useAction, useMutation, useQuery } from '../lib/convex-auth';
 import { api, SHARE_RETRY_WAIT_MS } from '../lib/api';
 import { readIntroAnswers } from '../lib/intro-answers';
-import { colors, difficultyColor, rgbaHelper, subscribeTheme } from '../theme';
+import { colors, difficultyColor, mutedOn, readableText, rgbaHelper, subscribeTheme } from '../theme';
+import { showNotice } from '../components/AppNotice';
+import { PressFillButton } from '../components/PressFillButton';
 import { navigate, goBack } from '../navigation/rootRef';
 import { AppButton, GlassCard, InfoBox, MenuOrb, SectionLabel } from '../components/ui';
 import { RecipeImage } from '../components/RecipeImage';
@@ -39,10 +42,15 @@ import { getRememberedRecipe, rememberRecipe } from '../lib/recipe-store';
 import { TutorialTarget } from '../components/TutorialTarget';
 import { tutorialAction, useTutorialTarget } from '../lib/tutorial';
 
-export function RecipeDetailScreen({ route }: any) {
+const HERO_H = 250;
+type TileOrigin = { x: number; y: number; width: number; height: number };
+
+export function RecipeDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
+  const { width: winW } = useWindowDimensions();
   const { t, lang } = useTranslation();
-  const { recipeId, source = 'library', recipe: inlineRecipe, guides: routeGuides } = route.params ?? {};
+  const { recipeId, source = 'library', recipe: inlineRecipe, guides: routeGuides, origin } = route.params ?? {} as any;
+  const originRect: TileOrigin | null = origin && origin.width > 0 && origin.height > 0 ? origin : null;
   const detailSource = source as string;
   useEffect(() => {
     if (inlineRecipe) rememberRecipe(inlineRecipe);
@@ -65,7 +73,8 @@ export function RecipeDetailScreen({ route }: any) {
   const removeRecipe = useMutation(api.recipes.remove);
   const translateRecipe = useAction(api.translate.translateRecipe);
   const [translated, setTranslated] = useState<any>(() => getRecipeTranslation(recipeKey, lang));
-  const [busy, setBusy] = useState(false);
+  const addToListRef = useRef(false);
+  const [cartActive, setCartActive] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -117,7 +126,6 @@ export function RecipeDetailScreen({ route }: any) {
     };
   }, []);
   const [logBusy, setLogBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
   const [_retryAt, setRetryAt] = useState<number | null>(null);
   
   const myProfile = useQuery(api.users.currentUser) as any;
@@ -125,10 +133,6 @@ export function RecipeDetailScreen({ route }: any) {
   const [slideshowOpen, setSlideshowOpen] = useState(false);
   const [slideshowStart, setSlideshowStart] = useState(0);
 
-  const flash = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2200);
-  };
 
   const savedDoc = savedList?.find((s: any) => s.recipeKey === recipeKey);
   
@@ -142,12 +146,83 @@ export function RecipeDetailScreen({ route }: any) {
   // keeps the server list in sync with the intended state in the meantime.
   const saveIntent = useRef<boolean | null>(null);
   const isSaved = (saveOptimistic ?? savedOnServer ?? false) && detailSource !== 'mine';
-  // Hero entrance: the card grows into the page (the image starts smaller,
-  // rounded and rises into place).
-  const hero = useRef(new Animated.Value(0)).current;
+  // Open: the tapped card image grows into the full hero, then the texts
+  // follow quickly one after another. Close: the page shrinks back to the card.
+  const enter = useRef(new Animated.Value(0)).current;
+  const ghost = useRef(new Animated.Value(1)).current;
+  const [ghostOn, setGhostOn] = useState<boolean>(!!originRect);
+  const reveal = useRef(Array.from({ length: 5 }, () => new Animated.Value(0))).current;
+  const exit = useRef(new Animated.Value(0)).current;
+  const leavingRef = useRef(false);
+  const leftRef = useRef(false);
+
   useEffect(() => {
-    Animated.timing(hero, { toValue: 1, duration: 340, easing: easeOutSoft, useNativeDriver: false }).start();
-  }, [hero]);
+    const hasGhost = !!originRect && winW > 0;
+    if (hasGhost) {
+      setGhostOn(true);
+      ghost.setValue(1);
+      enter.setValue(1);
+      Animated.timing(ghost, {
+        toValue: 0,
+        duration: 420,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start(({ finished }) => {
+        if (finished) setGhostOn(false);
+      });
+    } else {
+      setGhostOn(false);
+      enter.setValue(0);
+      Animated.timing(enter, {
+        toValue: 1,
+        duration: 320,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    }
+    const startDelay = hasGhost ? 170 : 80;
+    const anims = reveal.map((v, i) =>
+      Animated.spring(v, {
+        toValue: 1,
+        delay: startDelay + i * 55,
+        damping: 18,
+        stiffness: 215,
+        mass: 0.72,
+        useNativeDriver: true,
+      }),
+    );
+    Animated.parallel(anims).start();
+    return () => {
+      ghost.stopAnimation();
+      reveal.forEach((v) => v.stopAnimation());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Closing animation in every direction (back button, system back, gestures).
+  useEffect(() => {
+    if (!navigation?.addListener) return;
+    const unsub = navigation.addListener('beforeRemove', (e: any) => {
+      if (leftRef.current) return;
+      e.preventDefault();
+      if (leavingRef.current) return;
+      leavingRef.current = true;
+      Animated.timing(exit, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        leftRef.current = true;
+        navigation.dispatch(e.data.action);
+      });
+    });
+    return unsub;
+  }, [navigation, exit]);
+  const revealStyle = (i: number) => ({
+    opacity: reveal[i],
+    transform: [{ translateY: reveal[i].interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
+  });
   const savePop = useRef(new Animated.Value(1)).current;
   const ripple = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -205,7 +280,7 @@ export function RecipeDetailScreen({ route }: any) {
       title: recipe.title,
       description: recipe.description ?? '',
       guides: (recipe as any).guides?.length ? (recipe as any).guides : routeGuides,
-      steps: cookSteps.length ? cookSteps : ['Prepare your ingredients and enjoy.'],
+      steps: cookSteps.length ? cookSteps : [tr2('Bereite deine Zutaten vor und genieße es.', 'Prepare your ingredients and enjoy.', lang)],
       totalTime: totalMinutes(recipe),
       ingredients: cookIngredients,
       translatedTitle: useTr ? translated.title : undefined,
@@ -227,7 +302,7 @@ export function RecipeDetailScreen({ route }: any) {
     setSaveOptimistic(next);
     const key = recipeKey || recipe.title;
     if (!next) {
-      flash(t('s.savedRemoved'));
+      showNotice({ title: t('s.savedRemoved'), tone: 'info' });
       applyCachedList<any>('saved', (prev) =>
         prev.filter((s) => s.recipeKey !== key && (!savedDoc || s._id !== savedDoc._id)),
       );
@@ -277,13 +352,14 @@ export function RecipeDetailScreen({ route }: any) {
     const tempSaved = { _id: newTempId('tmp-save'), ...payload };
     applyCachedList<any>('saved', (prev) => [tempSaved, ...prev.filter((s) => s.recipeKey !== key)]);
     const op = setJournalOp({ ns: 'saved', key: `saved:r:${key}`, kind: 'saved-save', recipeKey: key, payload });
+    // Direct feedback: the heart fills right away, the notice comes at once.
+    showNotice({ title: t('s.savedToCollection'), body: recipe.title, tone: 'success' });
     try {
       if (getConnNow() === 'offline') await addPendingOp('saved.save', payload);
       else {
         await saveRecipe(payload);
         clearJournalOp(op);
       }
-      if (saveIntent.current === true) flash(t('s.savedToCollection'));
     } catch (e) {
       clearJournalOp(op);
       applyCachedList<any>('saved', (prev) => prev.filter((s) => s._id !== tempSaved._id));
@@ -295,20 +371,23 @@ export function RecipeDetailScreen({ route }: any) {
   };
 
   const addIngredientsToList = async () => {
-    if (!recipe || busy) return;
+    if (!recipe || addToListRef.current) return;
     const names = recipeLines(recipe.ingredients);
     if (names.length === 0) {
-      Alert.alert(t('s.xNothingToAdd'), 'This recipe has no listed ingredients.');
+      Alert.alert(t('s.xNothingToAdd'), tr2('Dieses Rezept hat keine Zutatenliste.', 'This recipe has no listed ingredients.', lang));
       return;
     }
-    setBusy(true);
+    addToListRef.current = true;
+    setCartActive(true);
+    // Direct feedback, no waiting state on the button.
+    showNotice({ title: t('shr.added'), body: recipe.title, tone: 'success' });
     try {
       await addToShopping({ items: names.map((name) => ({ name, recipeKey, recipeTitle: recipe.title })) });
-      flash(t('shr.added'));
     } catch (e) {
-      Alert.alert(t('s.xCouldNotAdd'), e instanceof Error ? e.message : 'Please try again.');
+      Alert.alert(t('s.xCouldNotAdd'), e instanceof Error ? e.message : t('common.tryAgain'));
     } finally {
-      setBusy(false);
+      addToListRef.current = false;
+      setCartActive(false);
     }
   };
 
@@ -326,6 +405,7 @@ export function RecipeDetailScreen({ route }: any) {
       eatenAt: Date.now(),
     };
     applyCachedList<any>('tracker', (prev) => [tempEntry, ...prev]);
+    showNotice({ title: tr2('Im Tracker eingetragen', 'Logged to your tracker', lang), body: recipe.title, tone: 'success' });
     setLogBusy(true);
     try {
       const created: any = await logMeal({
@@ -336,11 +416,10 @@ export function RecipeDetailScreen({ route }: any) {
         fat: r1((recipe.fat ?? 0) * portions),
         eatenAt: Date.now(),
       });
-      const wasCancelled = await settleTempEntry('calorie', tempEntry._id, created?._id ?? created?.id);
+      await settleTempEntry('calorie', tempEntry._id, created?._id ?? created?.id);
       setLogOpen(false);
-      if (!wasCancelled) flash(tr2('Im Tracker eingetragen', 'Logged to your tracker', lang));
     } catch (e) {
-      Alert.alert(t('s.xCouldNotLog'), e instanceof Error ? e.message : 'Please try again.');
+      Alert.alert(t('s.xCouldNotLog'), e instanceof Error ? e.message : t('common.tryAgain'));
     } finally {
       setLogBusy(false);
     }
@@ -432,8 +511,24 @@ export function RecipeDetailScreen({ route }: any) {
     ? (recipe as any).guides
     : Array.isArray(routeGuides) ? routeGuides : []) ?? [];
 
+  const exitOpacity = originRect
+    ? exit.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 1, 0] })
+    : exit.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+  const exitTransform: any[] = originRect
+    ? [
+        { translateX: exit.interpolate({ inputRange: [0, 1], outputRange: [0, originRect.x + originRect.width / 2 - winW / 2] }) },
+        { translateY: exit.interpolate({ inputRange: [0, 1], outputRange: [0, originRect.y + originRect.height / 2 - HERO_H / 2] }) },
+        { scale: exit.interpolate({ inputRange: [0, 1], outputRange: [1, Math.max(0.25, Math.min(0.55, originRect.width / Math.max(1, winW)))] }) },
+      ]
+    : [
+        { scale: exit.interpolate({ inputRange: [0, 1], outputRange: [1, 0.96] }) },
+        { translateY: exit.interpolate({ inputRange: [0, 1], outputRange: [0, 18] }) },
+      ];
+
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <Animated.View
+      style={{ flex: 1, backgroundColor: colors.bg, opacity: exitOpacity, transform: exitTransform }}
+    >
       <ScrollView
         ref={scrollRef}
         contentContainerStyle={{ paddingBottom: 190 + insets.bottom }}
@@ -449,16 +544,17 @@ export function RecipeDetailScreen({ route }: any) {
       >
         <Animated.View
           style={{
-            opacity: hero.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1] }),
-            borderRadius: hero.interpolate({ inputRange: [0, 1], outputRange: [22, 0] }),
+            opacity: ghostOn ? 0 : originRect ? 1 : enter,
             overflow: 'hidden',
-            transform: [
-              { scale: hero.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
-              { translateY: hero.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
-            ],
+            transform: originRect
+              ? []
+              : [
+                  { scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) },
+                  { translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) },
+                ],
           }}
         >
-          <RecipeImage uri={recipe.imageUrl} style={{ width: '100%', height: 250 }} />
+          <RecipeImage uri={recipe.imageUrl} style={{ width: '100%', height: HERO_H }} />
           {recipe.imageCredit ? (
             <View
               pointerEvents="none"
@@ -518,36 +614,41 @@ export function RecipeDetailScreen({ route }: any) {
         />
 
         <View style={{ paddingHorizontal: 18, marginTop: 24 }}>
-          <Text style={{ fontSize: 13, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: colors.accentInk }}>
-            {formatCuisine(recipe.cuisine)}
-            {recipe.dietaryRestrictions?.length ? ` · ${recipe.dietaryRestrictions.join(' · ')}` : ''}
-          </Text>
-          <Text style={{ fontSize: 27, fontWeight: '800', color: colors.textPrimary, fontFamily: 'serif', letterSpacing: -0.4, marginTop: 5, lineHeight: 34 }}>
-            {view.title}
-          </Text>
-          {view.description ? (
-            <Text style={{ fontSize: 14, lineHeight: 21, color: colors.textSecondary, marginTop: 8 }}>{view.description}</Text>
-          ) : null}
+          <Animated.View style={revealStyle(0)}>
+            <Text style={{ fontSize: 13, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: colors.accentInk }}>
+              {formatCuisine(recipe.cuisine)}
+              {recipe.dietaryRestrictions?.length ? ` · ${recipe.dietaryRestrictions.join(' · ')}` : ''}
+            </Text>
+            <Text style={{ fontSize: 27, fontWeight: '800', color: colors.textPrimary, fontFamily: 'serif', letterSpacing: -0.4, marginTop: 5, lineHeight: 34 }}>
+              {view.title}
+            </Text>
+            {view.description ? (
+              <Text style={{ fontSize: 14, lineHeight: 21, color: colors.textSecondary, marginTop: 8 }}>{view.description}</Text>
+            ) : null}
+          </Animated.View>
 
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+          <Animated.View style={[revealStyle(1), { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }]}>
             <MetaPill icon={<Clock3 size={13} color={colors.accentInk} />} text={`${Number(recipe.prepTime) || 0} ${t('common.min')} ${t('recipe.prepTime')}`} />
             {recipe.cookTime ? <MetaPill icon={<Clock3 size={13} color={colors.accentInk} />} text={`${recipe.cookTime} ${t('common.min')} ${t('recipe.cookTime')}`} /> : null}
             <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: diff.bg }}>
               <Text style={{ fontSize: 12, fontWeight: '700', color: diff.fg }}>{difficultyLabel(recipe.difficulty)}</Text>
             </View>
-          </View>
+          </Animated.View>
 
-          {hasNutrition ? (
-            <GlassCard pad={10} radius={20} style={{ marginTop: 16 }}>
-              <View style={{ flexDirection: 'row' }}>
-                <InfoBox label={t('common.kcal')} value={recipe.calories != null ? `${recipe.calories}` : '-'} accent />
-                <InfoBox label={t('common.protein')} value={recipe.protein != null ? `${recipe.protein}g` : '-'} />
-                <InfoBox label={t('common.carbs')} value={recipe.carbs != null ? `${recipe.carbs}g` : '-'} />
-                <InfoBox label={t('common.fat')} value={recipe.fat != null ? `${recipe.fat}g` : '-'} />
-              </View>
-            </GlassCard>
-          ) : null}
+          <Animated.View style={revealStyle(2)}>
+            {hasNutrition ? (
+              <GlassCard pad={10} radius={20} style={{ marginTop: 16 }}>
+                <View style={{ flexDirection: 'row' }}>
+                  <InfoBox label={t('common.kcal')} value={recipe.calories != null ? `${recipe.calories}` : '-'} accent />
+                  <InfoBox label={t('common.protein')} value={recipe.protein != null ? `${recipe.protein}g` : '-'} />
+                  <InfoBox label={t('common.carbs')} value={recipe.carbs != null ? `${recipe.carbs}g` : '-'} />
+                  <InfoBox label={t('common.fat')} value={recipe.fat != null ? `${recipe.fat}g` : '-'} />
+                </View>
+              </GlassCard>
+            ) : null}
+          </Animated.View>
 
+          <Animated.View style={revealStyle(3)}>
           <SectionLabel style={{ marginTop: 20 }}>{t('recipe.ingredients')}</SectionLabel>
           <TutorialTarget id="tut-detail-ingredients">
             <GlassCard pad={16} radius={20} variant="solid">
@@ -560,7 +661,9 @@ export function RecipeDetailScreen({ route }: any) {
             {!recipeLines(view.ingredients).length ? <Text style={{ color: colors.textSecondary }}>{t('s.xNoIngredients')}</Text> : null}
             </GlassCard>
           </TutorialTarget>
+          </Animated.View>
 
+          <Animated.View style={revealStyle(4)}>
           <SectionLabel style={{ marginTop: 20 }}>{t('recipe.steps')}</SectionLabel>
           {recipeLines(view.steps).map((step: string, i: number) => {
             const guide = stepGuides[i];
@@ -619,13 +722,28 @@ export function RecipeDetailScreen({ route }: any) {
               </Pressable>
             </View>
           ) : null}
+          </Animated.View>
         </View>
       </ScrollView>
 
-      {toast ? (
-        <View style={{ position: 'absolute', top: insets.top + 16, left: 30, right: 30, borderRadius: 16, backgroundColor: colors.darkButton, paddingVertical: 12, alignItems: 'center', zIndex: 50 }}>
-          <Text style={{ color: colors.darkButtonText, fontWeight: '700', fontSize: 14 }}>{toast}</Text>
-        </View>
+      {ghostOn && originRect ? (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            zIndex: 500,
+            elevation: 500,
+            overflow: 'hidden',
+            backgroundColor: colors.card,
+            left: ghost.interpolate({ inputRange: [0, 1], outputRange: [0, originRect.x] }),
+            top: ghost.interpolate({ inputRange: [0, 1], outputRange: [0, originRect.y] }),
+            width: ghost.interpolate({ inputRange: [0, 1], outputRange: [winW, originRect.width] }),
+            height: ghost.interpolate({ inputRange: [0, 1], outputRange: [HERO_H, originRect.height] }),
+            borderRadius: ghost.interpolate({ inputRange: [0, 1], outputRange: [0, 20] }),
+          }}
+        >
+          <RecipeImage uri={recipe.imageUrl} style={{ width: '100%', height: '100%' }} />
+        </Animated.View>
       ) : null}
 
       {showScrollTop ? (
@@ -657,15 +775,14 @@ export function RecipeDetailScreen({ route }: any) {
                 if (isSaved) void toggleSave();
                 else setCollectionPickerOpen(true);
               }}
-              disabled={busy}
-              style={({ pressed }) => [{ width: 50, height: 50, borderRadius: 15, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: isSaved ? colors.success : colors.card, opacity: pressed ? 0.8 : 1 }]}
+              style={({ pressed }) => [{ width: 50, height: 50, borderRadius: 15, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: isSaved ? colors.rose : colors.cardBorder, backgroundColor: isSaved ? colors.rose : colors.card, opacity: pressed ? 0.82 : 1 }]}
             >
               {isSaved ? (
                 <Animated.View
                   pointerEvents="none"
                   style={{
                     position: 'absolute', width: 50, height: 50, borderRadius: 15,
-                    borderWidth: 2, borderColor: colors.success,
+                    borderWidth: 2, borderColor: colors.rose,
                     opacity: ripple.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.55, 0] }),
                     transform: [{ scale: ripple.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1.45] }) }],
                   }}
@@ -674,26 +791,39 @@ export function RecipeDetailScreen({ route }: any) {
               <Animated.View style={{ transform: [{ scale: savePop }, { rotate: savePop.interpolate({ inputRange: [0.9, 1, 1.32], outputRange: ['-8deg', '0deg', '6deg'] }) }] }}>
                 <Heart
                   size={22}
-                  color={isSaved ? colors.card : colors.textPrimary}
+                  color={isSaved ? readableText(colors.rose) : colors.textPrimary}
                   strokeWidth={2.2}
-                  fill={isSaved ? colors.card : 'transparent'}
+                  fill={isSaved ? readableText(colors.rose) : 'transparent'}
                 />
               </Animated.View>
             </Pressable>
           ) : null}
-          <Pressable onPress={addIngredientsToList} disabled={busy} style={({ pressed }) => [actionBtnSecondary, pressed && { opacity: 0.82 }]} accessibilityLabel={t('shopping.title')}>
-            <ShoppingCart size={20} color={colors.textPrimary} strokeWidth={2} />
-          </Pressable>
-          <Pressable onPress={() => void shareAsText()} disabled={busy} style={({ pressed }) => [actionBtnSecondary, pressed && { opacity: 0.82 }]} accessibilityLabel={t('shr.share')}>
-            <Share2 size={20} color={colors.textPrimary} strokeWidth={2} />
-          </Pressable>
+          <PressFillButton
+            fluid
+            onPress={() => void addIngredientsToList()}
+            active={cartActive}
+            accessibilityLabel={t('shopping.title')}
+            style={{ flex: 1, height: 50 }}
+            renderIcon={(color) => <ShoppingCart size={20} color={color} strokeWidth={2} />}
+          />
+          <PressFillButton
+            fluid
+            onPress={() => void shareAsText()}
+            accessibilityLabel={t('shr.share')}
+            style={{ flex: 1, height: 50 }}
+            renderIcon={(color) => <Share2 size={20} color={color} strokeWidth={2} />}
+          />
           {detailSource !== 'mine' ? (
-            <Pressable onPress={() => { setLogPortions(1); setLogOpen(true); }} disabled={busy} style={({ pressed }) => [actionBtnSecondary, pressed && { opacity: 0.82 }]} accessibilityLabel={t('s.xLogMeal')}>
-              <Zap size={20} color={colors.textPrimary} strokeWidth={2} />
-            </Pressable>
+            <PressFillButton
+              fluid
+              onPress={() => { setLogPortions(1); setLogOpen(true); }}
+              accessibilityLabel={t('s.xLogMeal')}
+              style={{ flex: 1, height: 50 }}
+              renderIcon={(color) => <Zap size={20} color={color} strokeWidth={2} />}
+            />
           ) : null}
         </View>
-        <AppButton label={busy ? 'Working…' : t('dialog.startCooking')} variant="dark" style={{ marginTop: 8 }} icon={<Flame size={18} color={colors.darkButtonText} />} onPress={startCooking} />
+        <AppButton label={t('dialog.startCooking')} variant="dark" style={{ marginTop: 8 }} icon={<Flame size={18} color={colors.darkButtonText} />} onPress={startCooking} />
       </View>
 
       <Modal visible={logOpen} transparent animationType="fade" onRequestClose={() => setLogOpen(false)}>
@@ -727,7 +857,7 @@ export function RecipeDetailScreen({ route }: any) {
           </View>
         </View>
       </Modal>
-    </View>
+    </Animated.View>
   );
 }
 

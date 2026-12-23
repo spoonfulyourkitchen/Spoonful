@@ -231,7 +231,8 @@ function computePalette(theme: ThemeDef): Palette {
   const tint = (r: number, g: number, b: number, alpha: number) =>
     flattenOver(rgba({ r, g, b, a: 1 }, alpha), theme.bodyBg);
 
-  const successBg = dark ? tint(22, 163, 74, 0.18) : '#d1fae5';
+  // No green in the interface: positive states use the theme accent.
+  const successBg = accentSoft;
   const roseBg = dark ? tint(225, 29, 72, 0.18) : '#ffe4e6';
   const cyanBg = dark ? tint(14, 116, 144, 0.2) : '#cffafe';
   const mediumBg = dark ? tint(234, 179, 8, 0.18) : '#fef3c7';
@@ -274,7 +275,7 @@ function computePalette(theme: ThemeDef): Palette {
       mix(accentSurface, accentTextSafe === '#ffffff' ? '#000000' : '#ffffff', 0.14),
       accentTextSafe,
     ),
-    success: foregroundOn(successBg, dark ? '#4ade80' : '#15803d'),
+    success: accentSurface,
     successBg,
     rose: foregroundOn(roseBg, dark ? '#fb7185' : '#be123c'),
     roseBg,
@@ -282,8 +283,8 @@ function computePalette(theme: ThemeDef): Palette {
     cyan: foregroundOn(cyanBg, dark ? '#22d3ee' : '#155e75'),
     cyanBg,
     amber: foregroundOn(mediumBg, dark ? '#facc15' : '#a16207'),
-    easy: foregroundOn(successBg, dark ? '#34d399' : '#15803d'),
-    easyBg: successBg,
+    easy: ensureContrast(accentSurface, [card, accentSoft]),
+    easyBg: accentSoft,
     medium: foregroundOn(mediumBg, dark ? '#fbbf24' : '#92400e'),
     mediumBg,
     hard: foregroundOn(roseBg, dark ? '#fb7185' : '#be123c'),

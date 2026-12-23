@@ -26,7 +26,8 @@ export function passwordStrengthLevel(password: string): number {
 }
 
 export function passwordStrengthColor(level: number): string {
-  const palette = ['#b91c1c', '#ef4444', '#ca8a04', '#facc15', '#16a34a', '#22c55e'];
+  // No green: weak -> strong runs red, amber, blue.
+  const palette = ['#b91c1c', '#ef4444', '#c2410c', '#f59e0b', '#0284c7', '#0369a1'];
   return palette[Math.max(0, Math.min(5, level))];
 }
 

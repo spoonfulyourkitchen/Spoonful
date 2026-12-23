@@ -242,17 +242,17 @@ function DrawerSheet({
   const panStart = useRef(0);
   const panResponder = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_e, g) => g.dx < -6 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
+      onMoveShouldSetPanResponder: (_e, g) => g.dx > 6 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
       onPanResponderGrant: () => {
         panStart.current = Number((progress as any)._value ?? 1);
       },
       onPanResponderMove: (_e, g) => {
-        const next = clampNum(panStart.current + g.dx / Math.max(220, drawerW), 0, 1);
+        const next = clampNum(panStart.current - g.dx / Math.max(220, drawerW), 0, 1);
         progress.setValue(next);
       },
       onPanResponderRelease: (_e, g) => {
         const v = Number((progress as any)._value ?? 1);
-        if (v < 0.62 || g.vx < -0.4) onClose();
+        if (v < 0.62 || g.vx > 0.4) onClose();
         else Animated.timing(progress, { toValue: 1, duration: 200, easing: easeOutSoft, useNativeDriver: true }).start();
       },
       onPanResponderTerminate: () => {
@@ -298,7 +298,7 @@ function DrawerSheet({
           style,
           {
             opacity: a,
-            transform: [{ translateX: a.interpolate({ inputRange: [0, 1], outputRange: [-16, 0] }) }],
+            transform: [{ translateX: a.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
           },
         ]}
       >
@@ -326,7 +326,7 @@ function DrawerSheet({
     </Pressable>
   );
 
-  const translateX = progress.interpolate({ inputRange: [0, 1], outputRange: [-(drawerW + 28), 0] });
+  const translateX = progress.interpolate({ inputRange: [0, 1], outputRange: [drawerW + 28, 0] });
 
   return (
     <Animated.View
@@ -336,12 +336,12 @@ function DrawerSheet({
       {...panResponder.panHandlers}
       style={[
         {
-          position: 'absolute', top: 0, left: 0, bottom: 0,
+          position: 'absolute', top: 0, right: 0, bottom: 0,
           width: drawerW,
           backgroundColor: colors.card,
           paddingTop: insets.top,
-          borderTopRightRadius: nestedRadius(28, 0),
-          borderBottomRightRadius: 28,
+          borderTopLeftRadius: 28,
+          borderBottomLeftRadius: 28,
           transform: [{ translateX }],
           overflow: 'hidden',
         },
@@ -422,13 +422,13 @@ function DrawerLabel({ children }: { children: React.ReactNode }) {
 function EdgeOpenStrip({ onOpen }: { onOpen: () => void }) {
   const pan = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_e, g) => g.dx > 8 && Math.abs(g.dx) > Math.abs(g.dy),
+      onMoveShouldSetPanResponder: (_e, g) => g.dx < -8 && Math.abs(g.dx) > Math.abs(g.dy),
       onPanResponderMove: (_e, g) => {
-        if (g.dx > 16) onOpen();
+        if (g.dx < -16) onOpen();
       },
     }),
   ).current;
-  return <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 18 }} {...pan.panHandlers} />;
+  return <View style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 18 }} {...pan.panHandlers} />;
 }
 
 export function AppShellProvider({ children }: { children: React.ReactNode }) {
@@ -457,7 +457,7 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
-  const contentX = progress.interpolate({ inputRange: [0, 1], outputRange: [0, shift] });
+  const contentX = progress.interpolate({ inputRange: [0, 1], outputRange: [0, -shift] });
   const contentScale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.985] });
   const dim = progress.interpolate({ inputRange: [0, 1], outputRange: [0, 0.34] });
 
@@ -482,7 +482,7 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
               opacity: dim,
             }}
           >
-            <Pressable style={{ flex: 1 }} onPress={() => setOpen(false)} accessibilityLabel="Close menu" />
+            <Pressable style={{ flex: 1 }} onPress={() => setOpen(false)} accessibilityLabel="Menü schließen" />
           </Animated.View>
         </Animated.View>
         {!open ? <EdgeOpenStrip onOpen={() => setOpen(true)} /> : null}

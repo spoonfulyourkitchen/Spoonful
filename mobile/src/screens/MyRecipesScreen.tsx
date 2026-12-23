@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, Text, View } from 'react-native';
-import { Bookmark, ChefHat, FolderPlus, Pencil, Play, Plus, Trash2, X } from 'lucide-react-native';
+import { Bookmark, ChefHat, Folder, FolderPlus, Pencil, Play, Plus, Trash2, X } from 'lucide-react-native';
 
 import { Alert } from '../lib/alert';
 import { useMutation, useQuery } from '../lib/convex-auth';
@@ -9,7 +9,8 @@ import { colors } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
 import { tabScrollHandler } from '../navigation/tab-scroll';
-import { AppButton, Chip, EmptyState, GlassCard, PageHeader, SearchField } from '../components/ui';
+import { AppButton, EmptyState, GlassCard, SearchField } from '../components/ui';
+import { ExpandableHero, HeroChip, RevealItem } from '../components/ExpandableHero';
 import { RecipeImage } from '../components/RecipeImage';
 import { CollectionModal } from '../components/CollectionModal';
 import { asRecipeFromDoc, formatCuisine } from '../lib/recipe';
@@ -71,12 +72,37 @@ export function MyRecipesScreen() {
         : group === 'saved' ? savedItems.length
           : savedItems.filter((r) => (r.collectionIds ?? []).includes(group)).length;
 
-  const openRecipe = (item: KitchenItem) =>
+  // Collections sorted by recipe count: fullest first, smallest last.
+  const sortedColls = useMemo(
+    () =>
+      [...colls].sort(
+        (a, b) =>
+          countFor(b._id) - countFor(a._id) || String(a.name ?? '').localeCompare(String(b.name ?? '')),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [colls, savedItems],
+  );
+  const topColls = sortedColls.slice(0, 4);
+  const collGroups: any[][] = [];
+  for (let i = 4; i < sortedColls.length; i += 4) collGroups.push(sortedColls.slice(i, i + 4));
+  const renderCollChip = (c: any) => (
+    <HeroChip
+      key={c._id}
+      label={`${c.name} · ${countFor(c._id)}`}
+      active={active === c._id}
+      onPress={() => setActive(active === c._id ? 'all' : c._id)}
+      style={{ width: '100%' }}
+      renderIcon={(color) => <Folder size={13} color={color} strokeWidth={2.4} />}
+    />
+  );
+
+  const openRecipe = (item: KitchenItem, origin?: { x: number; y: number; width: number; height: number }) =>
     navigate('RecipeDetail', {
       recipeId: item.kind === 'saved' ? item.doc.recipeKey ?? item.doc._id : item.doc._id,
       title: item.doc.title,
       source: item.kind,
       recipe: asRecipeFromDoc(item.doc),
+      origin,
     });
 
   const editItem = (item: KitchenItem) => {
@@ -156,7 +182,7 @@ export function MyRecipesScreen() {
   return (
     <Page>
       <View style={{ paddingHorizontal: 18 }}>
-        <PageHeader
+        <ExpandableHero
           eyebrow={t('s.mineEyebrow')}
           title={t('s.mineTitle')}
           right={(
@@ -165,29 +191,57 @@ export function MyRecipesScreen() {
               accessibilityRole="button"
               accessibilityLabel={tr2('Neu', 'New', lang)}
               style={({ pressed }) => [
-                { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, backgroundColor: colors.darkButtonText, paddingHorizontal: 14, paddingVertical: 10 },
+                { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, backgroundColor: colors.darkButtonText, paddingHorizontal: 12, paddingVertical: 9 },
                 pressed && { opacity: 0.85 },
               ]}
             >
-              <Plus size={17} color={colors.darkButton} strokeWidth={2.6} />
-              <Text style={{ color: colors.darkButton, fontWeight: '800', fontSize: 13.5 }}>{t('s.mineNew')}</Text>
+              <Plus size={16} color={colors.darkButton} strokeWidth={2.6} />
+              <Text style={{ color: colors.darkButton, fontWeight: '800', fontSize: 12.5 }}>{t('s.mineNew')}</Text>
             </Pressable>
           )}
-        />
+          groups={collGroups.map((row, gi) => ({
+            key: `colls-${gi}`,
+            render: (anim: any) => (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {row.map((c, ci) => (
+                  <RevealItem key={c._id} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
+                    {renderCollChip(c)}
+                  </RevealItem>
+                ))}
+              </View>
+            ),
+          }))}
+          hintLabel={tr2('Weiter ziehen', 'Pull down for more', lang)}
+          onOpenAll={() => setCollectionsOpen(true)}
+          openAllLabel={tr2('Sammlungen verwalten', 'Manage collections', lang)}
+        >
+          <View>
+            <View style={{ flexDirection: 'row' }}>
+              <HeroChip
+                label={`${t('saved.allSaved')} · ${countFor('all')}`}
+                active={active === 'all'}
+                onPress={() => setActive('all')}
+                style={{ flexGrow: 1 }}
+                renderIcon={(color) => <Bookmark size={13} color={color} strokeWidth={2.4} />}
+              />
+            </View>
+            {topColls.length ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {topColls.map((c) => (
+                  <View key={c._id} style={{ flexGrow: 1, flexBasis: '47%' }}>
+                    {renderCollChip(c)}
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        </ExpandableHero>
         <SearchField
           value={search}
           onChangeText={setSearch}
           placeholder={tr2('In deiner Küche suchen', 'Search your kitchen', lang)}
           style={{ marginBottom: 10 }}
         />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
-          <Chip label={`${t('saved.allSaved')} · ${countFor('all')}`} active={active === 'all'} onPress={() => setActive('all')} icon={<Bookmark size={13} color={colors.accentInk} />} />
-          <Chip label={`${tr2('Eigene', 'Mine', lang)} · ${countFor('mine')}`} active={active === 'mine'} onPress={() => setActive('mine')} icon={<ChefHat size={13} color={colors.accentInk} />} />
-          <Chip label={`${tr2('Gespeichert', 'Saved', lang)} · ${countFor('saved')}`} active={active === 'saved'} onPress={() => setActive('saved')} icon={<Bookmark size={13} color={colors.accentInk} />} />
-          {colls.map((c) => (
-            <Chip key={c._id} label={`${c.name} · ${countFor(c._id)}`} active={active === c._id} onPress={() => setActive(c._id)} />
-          ))}
-        </ScrollView>
       </View>
 
       {loading ? (
@@ -276,7 +330,7 @@ function KitchenCard({
 }: {
   item: KitchenItem;
   title?: string;
-  openRecipe: (i: KitchenItem) => void;
+  openRecipe: (i: KitchenItem, origin?: { x: number; y: number; width: number; height: number }) => void;
   editItem: (i: KitchenItem) => void;
   confirmDelete: (d: any) => void;
   removeSavedRecipe: (d: any) => void;
@@ -284,10 +338,23 @@ function KitchenCard({
   const { t } = useTranslation();
   const doc = item.doc;
   const total = (doc.prepTime ?? 0) + (doc.cookTime ?? 0);
+  const imgRef = useRef<any>(null);
+  const open = () => {
+    const node = imgRef.current;
+    if (node?.measureInWindow) {
+      node.measureInWindow((x: number, y: number, w: number, h: number) => {
+        openRecipe(item, w > 0 && h > 0 ? { x, y, width: w, height: h } : undefined);
+      });
+    } else {
+      openRecipe(item);
+    }
+  };
   return (
     <GlassCard variant="solid" pad={0} radius={20}>
-      <Pressable onPress={() => openRecipe(item)} style={{ flexDirection: 'row' }}>
-        <RecipeImage uri={doc.imageUrl} thumbWidth={110} style={{ width: 100, height: 100 }} />
+      <Pressable onPress={open} style={{ flexDirection: 'row' }}>
+        <View ref={imgRef} collapsable={false} style={{ width: 100, height: 100 }}>
+          <RecipeImage uri={doc.imageUrl} thumbWidth={110} style={{ width: '100%', height: '100%' }} />
+        </View>
         <View style={{ flex: 1, padding: 13, justifyContent: 'center' }}>
           <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '700', color: colors.textPrimary }}>
             {title ?? doc.title}
@@ -301,7 +368,7 @@ function KitchenCard({
         </View>
       </Pressable>
       <View style={{ flexDirection: 'row', gap: 8, padding: 10, borderTopWidth: 1, borderTopColor: colors.cardBorder }}>
-        <Pressable onPress={() => openRecipe(item)} style={[rowBtn, { backgroundColor: colors.accentSoft, borderColor: 'transparent' }]}>
+        <Pressable onPress={open} style={[rowBtn, { backgroundColor: colors.accentSoft, borderColor: 'transparent' }]}>
           <Play size={14} color={colors.accentInk} strokeWidth={2.4} />
           <Text numberOfLines={1} style={[rowText, { color: colors.accentInk }]}>{t('common.open')}</Text>
         </Pressable>

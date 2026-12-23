@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 
-import { Minus, Plus, Send, SlidersHorizontal, Sparkles, Trash2, Video, X } from 'lucide-react-native';
+import { ChefHat, Clock3, Dumbbell, Leaf, Minus, Plus, Send, SlidersHorizontal, Sparkles, Sprout, Trash2, Video, WheatOff, X } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAction, useMutation, useQuery } from '../lib/convex-auth';
 import { api } from '../lib/api';
@@ -21,7 +21,8 @@ import { colors, readableText, subscribeTheme } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
 import { tabScrollHandler } from '../navigation/tab-scroll';
-import { AppButton, Chip, GlassCard, PageHeader, TextField } from '../components/ui';
+import { AppButton, Chip, GlassCard, TextField } from '../components/ui';
+import { ExpandableHero, HeroChip, RevealItem } from '../components/ExpandableHero';
 import { RecipeImage } from '../components/RecipeImage';
 import { CollectionModal } from '../components/CollectionModal';
 import { asRecipeFromDoc } from '../lib/recipe';
@@ -48,6 +49,32 @@ const ONBOARDING_CUISINES: Record<string, string> = {
   cIndian: 'Indian', cMiddleEast: 'Middle Eastern', cFrench: 'French',
 };
 const DIETS = ['vegetarian', 'vegan', 'gluten-free', 'dairy-free', 'low-carb', 'high-protein', 'nut-free', 'keto'];
+const DIET_TEXT: Record<string, [string, string]> = {
+  vegetarian: ['Vegetarisch', 'Vegetarian'],
+  vegan: ['Vegan', 'Vegan'],
+  'gluten-free': ['Glutenfrei', 'Gluten-free'],
+  'dairy-free': ['Laktosefrei', 'Dairy-free'],
+  'low-carb': ['Low Carb', 'Low carb'],
+  'high-protein': ['Proteinreich', 'High protein'],
+  'nut-free': ['Nussfrei', 'Nut-free'],
+  keto: ['Keto', 'Keto'],
+};
+const CUISINE_TEXT: Record<string, [string, string]> = {
+  italian: ['Italienisch', 'Italian'],
+  asian: ['Asiatisch', 'Asian'],
+  thai: ['Thailändisch', 'Thai'],
+  indian: ['Indisch', 'Indian'],
+  mexican: ['Mexikanisch', 'Mexican'],
+  turkish: ['Türkisch', 'Turkish'],
+  mediterranean: ['Mediterran', 'Mediterranean'],
+};
+const EQUIPMENT_TEXT: Record<string, [string, string]> = {
+  anything: ['Alles', 'Anything'],
+  'stove and one pan': ['Eine Pfanne', 'One pan'],
+  oven: ['Ofen', 'Oven'],
+  'air fryer': ['Heißluftfritteuse', 'Air fryer'],
+  microwave: ['Mikrowelle', 'Microwave'],
+};
 const PAGE_MIN = 336;
 
 function newRecipeId(): string {
@@ -175,8 +202,8 @@ export function AssistantScreen() {
       setPreview(true);
       pushHistory(fromVideo);
       markReviewAction('ai');
-      setAiDone(found.title || 'Recipe ready');
-      void notifyAiReady(found.title || 'Recipe');
+      setAiDone(found.title || tr2('Rezept fertig', 'Recipe ready', lang));
+      void notifyAiReady(found.title || tr2('Rezept', 'Recipe', lang));
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : t('s.errBody'));
       setAiError();
@@ -333,8 +360,8 @@ export function AssistantScreen() {
       return;
     }
     const describing = mode === 'describe';
-    if (describing && !freeText.trim()) { setError('Describe what you feel like cooking.'); return; }
-    if (!describing && !ingredients.length) { setError('Add a few ingredients you have on hand first.'); return; }
+    if (describing && !freeText.trim()) { setError(tr2('Beschreibe, worauf du Lust hast zu kochen.', 'Describe what you feel like cooking.', lang)); return; }
+    if (!describing && !ingredients.length) { setError(tr2('Füge zuerst ein paar Zutaten hinzu, die du da hast.', 'Add a few ingredients you have on hand first.', lang)); return; }
     setError(null);
     setBusy(true);
     setResult(null);
@@ -376,8 +403,8 @@ export function AssistantScreen() {
       setPreview(true);
       pushHistory(created);
       markReviewAction('ai');
-      setAiDone(r?.title ?? 'Recipe ready');
-      void notifyAiReady(r?.title ?? 'Recipe');
+      setAiDone(r?.title ?? tr2('Rezept fertig', 'Recipe ready', lang));
+      void notifyAiReady(r?.title ?? tr2('Rezept', 'Recipe', lang));
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : t('s.errBody'));
       setAiError();
@@ -417,7 +444,7 @@ export function AssistantScreen() {
     setCollectionPickerOpen(false);
     const payload = {
       recipeKey: draftKey,
-      title: result.title ?? 'AI recipe',
+      title: result.title ?? tr2('KI-Rezept', 'AI recipe', lang),
       description: result.description ?? '',
       ingredients: result.ingredients ?? [],
       steps: result.steps ?? [],
@@ -441,7 +468,7 @@ export function AssistantScreen() {
       else await saveRecipe(payload);
       setSavedKey(draftKey);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save the recipe.');
+      setError(e instanceof Error ? e.message : tr2('Rezept konnte nicht gespeichert werden.', 'Could not save the recipe.', lang));
     }
   };
 
@@ -449,7 +476,7 @@ export function AssistantScreen() {
     if (!result) return;
     const id = draftKey || result.id || newRecipeId();
     const target = {
-      recipeId: id, title: result.title ?? 'AI recipe', source: 'assistant',
+      recipeId: id, title: result.title ?? tr2('KI-Rezept', 'AI recipe', lang), source: 'assistant',
       recipe: asRecipeFromDoc(result, id),
       guides: result.guides ?? [],
     };
@@ -460,7 +487,60 @@ export function AssistantScreen() {
   return (
     <Page>
       <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 28 }} keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled onScroll={tabScrollHandler} scrollEventThrottle={16}>
-        <PageHeader eyebrow="Spoonful · AI Chef" title={t('assistant.title')} />
+        <ExpandableHero
+          eyebrow="Spoonful · AI Chef"
+          title={t('assistant.title')}
+          hintLabel={tr2('Weiter ziehen', 'Pull down for more', lang)}
+          onOpenAll={() => setFiltersOpen(true)}
+          openAllLabel={tr2('Alle Filter', 'All filters', lang)}
+          groups={[
+            {
+              key: 'ai-more',
+              render: (anim: Animated.Value) => {
+                const extra = [
+                  { key: 'high-protein', label: tr2('Proteinreich', 'High protein', lang), Icon: Dumbbell, active: prefs.includes('high-protein'), toggle: () => togglePref('high-protein') },
+                  { key: 'gluten-free', label: tr2('Glutenfrei', 'Gluten-free', lang), Icon: WheatOff, active: prefs.includes('gluten-free'), toggle: () => togglePref('gluten-free') },
+                  { key: 'lighter', label: t('s.chefLighter'), Icon: Leaf, active: lighter, toggle: () => setLighter((v) => !v) },
+                  { key: 'kid', label: t('s.chefKid'), Icon: ChefHat, active: kidFriendly, toggle: () => setKidFriendly((v) => !v) },
+                ];
+                return (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {extra.map((f, ci) => (
+                      <RevealItem key={f.key} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
+                        <HeroChip
+                          label={f.label}
+                          active={f.active}
+                          onPress={f.toggle}
+                          style={{ width: '100%' }}
+                          renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
+                        />
+                      </RevealItem>
+                    ))}
+                  </View>
+                );
+              },
+            },
+          ]}
+        >
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {[
+              { key: 'vegetarian', label: tr2('Vegetarisch', 'Vegetarian', lang), Icon: Leaf, active: prefs.includes('vegetarian'), toggle: () => togglePref('vegetarian') },
+              { key: 'vegan', label: 'Vegan', Icon: Sprout, active: prefs.includes('vegan'), toggle: () => togglePref('vegan') },
+              { key: 'quick', label: tr2('Schnell', 'Quick', lang), Icon: Clock3, active: maxMinutes === 30, toggle: () => setMaxMinutes(maxMinutes === 30 ? null : 30) },
+              { key: 'easy', label: tr2('Einfach', 'Easy', lang), Icon: ChefHat, active: difficultyPick === 'easy', toggle: () => setDifficultyPick(difficultyPick === 'easy' ? '' : 'easy') },
+            ].map((f) => (
+              <View key={f.key} style={{ flexGrow: 1, flexBasis: '47%' }}>
+                <HeroChip
+                  label={f.label}
+                  active={f.active}
+                  onPress={f.toggle}
+                  style={{ width: '100%' }}
+                  renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
+                />
+              </View>
+            ))}
+          </View>
+        </ExpandableHero>
 
         
 
@@ -582,7 +662,7 @@ export function AssistantScreen() {
                 <Text style={[fieldLabel, { marginTop: 10 }]}>{t('s.chefDietary')}</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                   {DIETS.map((p) => (
-                    <Chip key={p} label={p} active={prefs.includes(p)} tone={prefs.includes(p) ? 'green' : 'neutral'} onPress={() => togglePref(p)} />
+                    <Chip key={p} label={tr2(DIET_TEXT[p]?.[0] ?? p, DIET_TEXT[p]?.[1] ?? p, lang)} active={prefs.includes(p)} onPress={() => togglePref(p)} />
                   ))}
                 </View>
 
@@ -590,7 +670,7 @@ export function AssistantScreen() {
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                   <Chip label={t('s.chefAny')} active={cuisinePick === ''} tone="neutral" onPress={() => setCuisinePick('')} />
                   {CUISINES.map((c) => (
-                    <Chip key={c} label={c} active={cuisinePick === c} onPress={() => setCuisinePick(cuisinePick === c ? '' : c)} />
+                    <Chip key={c} label={tr2(CUISINE_TEXT[c]?.[0] ?? c, CUISINE_TEXT[c]?.[1] ?? c, lang)} active={cuisinePick === c} onPress={() => setCuisinePick(cuisinePick === c ? '' : c)} />
                   ))}
                 </View>
 
@@ -615,15 +695,18 @@ export function AssistantScreen() {
 
                 <Text style={[fieldLabel, { marginTop: 14 }]}>{t('s.chefTools')}</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {EQUIPMENT.map((e) => (
-                    <Chip key={e.label} label={e.label} active={equipment === e.value} onPress={() => setEquipment(e.value)} />
-                  ))}
+                  {EQUIPMENT.map((e) => {
+                    const txt = EQUIPMENT_TEXT[e.value];
+                    return (
+                      <Chip key={e.label} label={txt ? tr2(txt[0], txt[1], lang) : e.label} active={equipment === e.value} onPress={() => setEquipment(e.value)} />
+                    );
+                  })}
                 </View>
 
                 <Text style={[fieldLabel, { marginTop: 14 }]}>{t('s.chefExtras')}</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  <Chip label={t('s.chefLighter')} active={lighter} tone={lighter ? 'green' : 'neutral'} onPress={() => setLighter((v) => !v)} />
-                  <Chip label={t('s.chefKid')} active={kidFriendly} tone={kidFriendly ? 'green' : 'neutral'} onPress={() => setKidFriendly((v) => !v)} />
+                  <Chip label={t('s.chefLighter')} active={lighter} onPress={() => setLighter((v) => !v)} />
+                  <Chip label={t('s.chefKid')} active={kidFriendly} onPress={() => setKidFriendly((v) => !v)} />
                 </View>
               </ScrollView>
 
@@ -698,8 +781,8 @@ export function AssistantScreen() {
                   </Text>
                   <View style={{ marginTop: 16, gap: 10 }}>
                     <AppButton label={t('s.chefViewRecipe')} variant="dark" icon={<Sparkles size={17} color={colors.darkButtonText} />} onPress={openResult} />
-                    <Pressable onPress={() => void saveToMine()} disabled={saved} style={({ pressed }) => [{ borderRadius: 14, paddingVertical: 12, alignItems: 'center', backgroundColor: saved ? colors.success : colors.darkButton, opacity: pressed ? 0.85 : 1 }]}>
-                      <Text style={{ color: saved ? readableText(colors.success) : colors.darkButtonText, fontWeight: '700', fontSize: 14 }}>{saved ? `${t('assistant.saved')} ✓` : t('assistant.saveToRecipes')}</Text>
+                    <Pressable onPress={() => void saveToMine()} disabled={saved} style={({ pressed }) => [{ borderRadius: 14, paddingVertical: 12, alignItems: 'center', backgroundColor: saved ? colors.accent : colors.darkButton, opacity: pressed ? 0.85 : 1 }]}>
+                      <Text style={{ color: saved ? colors.accentText : colors.darkButtonText, fontWeight: '700', fontSize: 14 }}>{saved ? `${t('assistant.saved')} ✓` : t('assistant.saveToRecipes')}</Text>
                     </Pressable>
                   </View>
                 </ScrollView>
