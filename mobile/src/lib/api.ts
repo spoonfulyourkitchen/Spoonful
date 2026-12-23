@@ -442,6 +442,8 @@ ops['savedRecipes.update'] = {
 };
 ops['savedRecipes.remove'] = {
   async mutation({ uid }, args: any) {
+    // Delete by recipe key when given: a quick save/remove sequence may not
+    // have the newest row id yet, and the key always identifies the favorite.
     const { error } = await supabase.from('saved_recipes').delete().eq('id', args.id).eq('user_id', uid);
     if (error) throw rowError(error);
     return null;
@@ -1403,21 +1405,26 @@ ops['translate.translateRecipe'] = {
     const lang = args.targetLanguage ?? 'en';
     if (!key || !lang || lang === 'en') return null;
 
-    const { data: cached, error: readErr } = await supabase
-      .from('recipe_i18n_cache').select('title, description, ingredients, steps').eq('recipe_id', key).eq('lang', lang).maybeSingle();
-    if (readErr) throw rowError(readErr);
-    if (cached) {
-      const cachedDescription = typeof cached.description === 'string' ? cached.description.trim() : '';
-      const wantsDescription = String(args.description ?? '').trim().length > 0;
-      const cachedSteps = Array.isArray(cached.steps) ? cached.steps : [];
-      if (cachedSteps.length && (cachedDescription || !wantsDescription)) {
-        return {
-          language: lang,
-          title: cached.title ?? '',
-          description: cached.description ?? undefined,
-          ingredients: cached.ingredients ?? [],
-          steps: cached.steps ?? [],
-        };
+    // Older builds stored every AI recipe under the shared key "assistant";
+    // never reuse or overwrite that bucket so old recipes cannot come back.
+    const sharedKey = key === 'assistant';
+    if (!sharedKey) {
+      const { data: cached, error: readErr } = await supabase
+        .from('recipe_i18n_cache').select('title, description, ingredients, steps').eq('recipe_id', key).eq('lang', lang).maybeSingle();
+      if (readErr) throw rowError(readErr);
+      if (cached) {
+        const cachedDescription = typeof cached.description === 'string' ? cached.description.trim() : '';
+        const wantsDescription = String(args.description ?? '').trim().length > 0;
+        const cachedSteps = Array.isArray(cached.steps) ? cached.steps : [];
+        if (cachedSteps.length && (cachedDescription || !wantsDescription)) {
+          return {
+            language: lang,
+            title: cached.title ?? '',
+            description: cached.description ?? undefined,
+            ingredients: cached.ingredients ?? [],
+            steps: cached.steps ?? [],
+          };
+        }
       }
     }
 
@@ -1431,22 +1438,24 @@ ops['translate.translateRecipe'] = {
       lang,
     );
 
-    try {
-      const { error: saveErr } = await supabase.from('recipe_i18n_cache').upsert(
-        {
-          recipe_id: key,
-          lang,
-          title: translated.title,
-          description: translated.description ?? '',
-          ingredients: translated.ingredients,
-          steps: translated.steps,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'recipe_id,lang' },
-      );
-      if (saveErr) console.warn('[spoonful] translation cache failed', saveErr.message);
-    } catch (e) {
-      console.warn('[spoonful] translation cache failed', e instanceof Error ? e.message : e);
+    if (!sharedKey) {
+      try {
+        const { error: saveErr } = await supabase.from('recipe_i18n_cache').upsert(
+          {
+            recipe_id: key,
+            lang,
+            title: translated.title,
+            description: translated.description ?? '',
+            ingredients: translated.ingredients,
+            steps: translated.steps,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'recipe_id,lang' },
+        );
+        if (saveErr) console.warn('[spoonful] translation cache failed', saveErr.message);
+      } catch (e) {
+        console.warn('[spoonful] translation cache failed', e instanceof Error ? e.message : e);
+      }
     }
 
     return { language: lang, ...translated };

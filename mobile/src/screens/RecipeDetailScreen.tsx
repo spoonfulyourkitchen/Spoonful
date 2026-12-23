@@ -182,7 +182,7 @@ export function RecipeDetailScreen({ route }: any) {
     const cookSteps = recipe.steps ?? [];
     const cookIngredients = recipe.ingredients ?? [];
     navigate('Cooking', {
-      recipeKey: recipeId ?? recipe.title,
+      recipeKey: recipeKey || recipe.title,
       title: recipe.title,
       description: recipe.description ?? '',
       guides: (recipe as any).guides?.length ? (recipe as any).guides : routeGuides,

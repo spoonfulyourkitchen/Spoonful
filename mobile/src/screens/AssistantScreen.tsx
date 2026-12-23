@@ -13,7 +13,6 @@ import {
   View,
 } from 'react-native';
 
-import { Alert } from '../lib/alert';
 import { Minus, Plus, Send, SlidersHorizontal, Sparkles, Trash2, Video, X } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAction, useMutation, useQuery } from '../lib/convex-auth';
@@ -50,9 +49,12 @@ const ONBOARDING_CUISINES: Record<string, string> = {
 const DIETS = ['vegetarian', 'vegan', 'gluten-free', 'dairy-free', 'low-carb', 'high-protein', 'nut-free', 'keto'];
 const PAGE_MIN = 336;
 
+function newRecipeId(): string {
+  return `ai-recipe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function AssistantScreen() {
   const generate = useAction(api.ai.generateRecipe);
-  const createRecipe = useMutation(api.recipes.create);
   const profile = useQuery(api.users.currentUser) as any;
   const localPrefs = useLocalPrefs();
   const collections = useQuery(api.collections.list) as any[] | undefined;
@@ -128,8 +130,6 @@ export function AssistantScreen() {
     setIngredients(['eggs', 'tomato', 'cheese']);
   }, [aiTarget.active, ingredients.length]);
 
-  // A video becomes a normal generated recipe: same result popup, same
-  // history, only with the accent hint that it came from a video.
   const runVideo = async (override?: string) => {
     const link = String(override ?? videoUrl).trim();
     if (!link) {
@@ -148,7 +148,9 @@ export function AssistantScreen() {
         return;
       }
       const macros = estimateNutritionLocally(found.ingredients, servings);
+      const id = newRecipeId();
       const fromVideo = {
+        id,
         title: found.title,
         description: found.source,
         ingredients: found.ingredients,
@@ -167,7 +169,7 @@ export function AssistantScreen() {
         fromVideo: true,
       };
       setResult(fromVideo);
-      setDraftKey(`assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+      setDraftKey(id);
       setSavedKey(null);
       setPreview(true);
       pushHistory(fromVideo);
@@ -274,15 +276,25 @@ export function AssistantScreen() {
       if (!alive || !raw) return;
       try {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setHistory(parsed);
+        if (!Array.isArray(parsed)) return;
+        let changed = false;
+        const migrated = parsed.map((item: any) => {
+          if (item && typeof item === 'object' && typeof item.id === 'string' && item.id) return item;
+          changed = true;
+          return { ...(item ?? {}), id: newRecipeId() };
+        });
+        if (changed) void AsyncStorage.setItem(AI_HISTORY_KEY, JSON.stringify(migrated)).catch(() => {});
+        setHistory(migrated);
       } catch {  }
     }).catch(() => {});
     return () => { alive = false; };
   }, []);
 
   const pushHistory = (item: any) => {
+    const id = typeof item?.id === 'string' && item.id ? item.id : newRecipeId();
+    const entry = { ...item, id };
     setHistory((cur) => {
-      const next = [item, ...cur].slice(0, 24);
+      const next = [entry, ...cur].slice(0, 24);
       void AsyncStorage.setItem(AI_HISTORY_KEY, JSON.stringify(next)).catch(() => {});
       return next;
     });
@@ -356,10 +368,12 @@ export function AssistantScreen() {
           explain: true,
         },
       );
-      setResult(r);
-      setDraftKey(`assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+      const id = newRecipeId();
+      const created = { ...r, id };
+      setResult(created);
+      setDraftKey(id);
       setPreview(true);
-      pushHistory(r);
+      pushHistory(created);
       markReviewAction('ai');
       setAiDone(r?.title ?? 'Recipe ready');
       void notifyAiReady(r?.title ?? 'Recipe');
@@ -432,13 +446,12 @@ export function AssistantScreen() {
 
   const openResult = () => {
     if (!result) return;
+    const id = draftKey || result.id || newRecipeId();
     const target = {
-      recipeId: draftKey || 'assistant', title: result.title ?? 'AI recipe', source: 'assistant',
-      recipe: asRecipeFromDoc(result, 'assistant'),
+      recipeId: id, title: result.title ?? 'AI recipe', source: 'assistant',
+      recipe: asRecipeFromDoc(result, id),
       guides: result.guides ?? [],
     };
-    // Navigate first: on web the preview is a modal that owns a history entry.
-    // Closing it in the same commit would run history.back() and undo this jump.
     navigate('RecipeDetail', target);
     setTimeout(() => setPreview(false), 0);
   };
@@ -638,7 +651,14 @@ export function AssistantScreen() {
               </Pressable>
             </View>
             {history.slice(0, 8).map((h: any, i: number) => (
-              <Pressable key={i} onPress={() => { setResult(h); setPreview(true); }} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.cardBorder }}>
+              <Pressable key={h.id ?? i} onPress={() => {
+                const id = typeof h?.id === 'string' && h.id ? h.id : newRecipeId();
+                const item = { ...h, id };
+                setResult(item);
+                setDraftKey(id);
+                setSavedKey((cur) => (cur === id ? cur : null));
+                setPreview(true);
+              }} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.cardBorder }}>
                 <Text style={{ fontSize: 14.5, color: colors.textPrimary, fontWeight: '600' }}>{h.title}</Text>
                 {h.fromVideo ? <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.accentInk, marginTop: 2 }}>{t('s.videoBadge')}</Text> : null}
                 <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>{h.cuisine} · {h.calories ?? '?'} kcal</Text>
@@ -648,8 +668,6 @@ export function AssistantScreen() {
         ) : null}
       </ScrollView>
 
-      {/* Mounted only while open: the web modal portal must be appended after
-          the recipe preview portal so it renders on top of it. */}
       {collectionPickerOpen ? (
         <CollectionModal
           visible

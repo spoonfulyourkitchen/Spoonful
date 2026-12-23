@@ -93,17 +93,12 @@ function readJsonStringField(text: string, quoteAt: number): string {
   }
 }
 
-/** TikTok keeps the whole caption in its page JSON as "desc". */
 export function tiktokCaption(html: string): string {
   const at = html.indexOf('"desc":"');
   if (at < 0) return '';
   return decodeEntities(readJsonStringField(html, at + '"desc":'.length)).trim();
 }
 
-/**
- * The page is fetched on the server: TikTok and YouTube send no CORS headers,
- * so in the browser the app cannot read their captions at all.
- */
 async function videoMetaFromServer(link: string): Promise<{ text: string; title: string; url: string } | null> {
   try {
     const call = supabase.functions.invoke('ai', { body: { video: link } });
@@ -290,8 +285,6 @@ async function tiktokText(url: string): Promise<{ text: string; title: string }>
   let text = '';
   let canonical = url;
 
-  // oEmbed often returns no title at all, so the caption is read from the
-  // video page itself, where TikTok stores it as "desc".
   try {
     const res = await fetch(url, { headers: BROWSER_HEADERS });
     canonical = String((res as any)?.url || url);
@@ -572,22 +565,22 @@ export type VideoFailure = 'no-link' | 'no-text' | 'no-recipe';
 
 export type VideoResult = { recipe: VideoRecipe | null; reason?: VideoFailure; cached?: boolean };
 
-// v2: v1 entries were built from empty metadata (TikTok without CORS).
-const CACHE_PREFIX = 'spoonful:video-recipe:v3:';
+const CACHE_PREFIX = 'spoonful:video-recipe:v4:';
 
 export const VIDEO_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 
-export function videoCacheKey(link: string): string {
+export function videoCacheKey(link: string, language = 'de,en'): string {
   const value = String(link ?? '').trim();
+  const langScope = String(language ?? '').trim().toLowerCase() || 'de,en';
   const id = youtubeId(value);
-  if (id) return `${CACHE_PREFIX}yt:${id}`;
+  if (id) return `${CACHE_PREFIX}${langScope}:yt:${id}`;
   const clean = value.toLowerCase().replace(/[?#].*$/, '').replace(/\/+$/, '');
-  return CACHE_PREFIX + clean;
+  return `${CACHE_PREFIX}${langScope}:${clean}`;
 }
 
-export async function readVideoCache(link: string): Promise<VideoRecipe | null> {
+export async function readVideoCache(link: string, language = 'de,en'): Promise<VideoRecipe | null> {
   try {
-    const raw = await AsyncStorage.getItem(videoCacheKey(link));
+    const raw = await AsyncStorage.getItem(videoCacheKey(link, language));
     if (!raw) return null;
     const hit = JSON.parse(raw) as { at?: number; recipe?: VideoRecipe };
     if (!hit || typeof hit.at !== 'number' || Date.now() - hit.at > VIDEO_CACHE_TTL) return null;
@@ -600,9 +593,9 @@ export async function readVideoCache(link: string): Promise<VideoRecipe | null> 
   }
 }
 
-export async function writeVideoCache(link: string, recipe: VideoRecipe): Promise<void> {
+export async function writeVideoCache(link: string, recipe: VideoRecipe, language = 'de,en'): Promise<void> {
   try {
-    await AsyncStorage.setItem(videoCacheKey(link), JSON.stringify({ at: Date.now(), recipe }));
+    await AsyncStorage.setItem(videoCacheKey(link, language), JSON.stringify({ at: Date.now(), recipe }));
   } catch {}
 }
 
@@ -623,14 +616,9 @@ async function composeRecipe(input: ComposeInput, allowAi: boolean): Promise<Vid
   };
   const tag = { source: input.source, language: input.language };
 
-  // The description is the source of truth: it is handed to the AI untouched,
-  // before the local heuristic parser can cut it into lines and lose amounts.
   if (allowAi && text.trim().length >= 60) {
     const structured = await aiRecipeFromText({ title: input.title, text }).catch(() => null);
     if (structured && structured.steps.length >= 2) {
-      // The description is the source of truth: keep exactly the ingredients the
-      // AI took from it. Only fall back to the heuristic when the AI saw fewer
-      // than two ingredients.
       const ingredients =
         structured.ingredients.length >= 2
           ? structured.ingredients
@@ -712,8 +700,6 @@ export async function recipeFromVideo(
   let source = link;
 
   try {
-    // Server first for everything but YouTube: reliable in the browser, where
-    // the platforms' pages cannot be read because they send no CORS headers.
     if (platform !== 'youtube') {
       const meta = await videoMetaFromServer(link);
       if (meta) {
@@ -773,14 +759,15 @@ export async function recipeFromVideoDetailed(
 ): Promise<VideoResult> {
   const link = String(url ?? '').trim();
   if (!link) return { recipe: null, reason: 'no-link' };
+  const languageScope = (opts.languages ?? []).filter(Boolean).join(',') || 'de,en';
   if (opts.useCache !== false) {
-    const hit = await readVideoCache(link);
+    const hit = await readVideoCache(link, languageScope);
     if (hit) return { recipe: hit, cached: true };
   }
   const reason: { value?: VideoFailure } = {};
   const recipe = await recipeFromVideo(link, { ...opts, reason });
   if (recipe) {
-    void writeVideoCache(link, recipe);
+    void writeVideoCache(link, recipe, languageScope);
     return { recipe };
   }
   return { recipe: null, reason: reason.value ?? 'no-recipe' };
