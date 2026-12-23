@@ -6,6 +6,7 @@ import { SUPABASE_URL } from '../config';
 import { convexClient, queryDataStamp } from './convex-auth';
 import { api } from './api';
 import { uploadPhotoToServer } from './photo';
+import { waterConfirmAdd, waterConfirmRemove } from './tracker-local';
 import { useTranslation } from './i18n';
 
 export type ConnState = 'unknown' | 'online' | 'offline';
@@ -242,9 +243,11 @@ async function runPendingOp(op: PendingOp) {
 
     case 'tracker.water.add':
       await convexClient.mutation(api.tracker.addWater as any, { ml: p.ml ?? 250 });
+      waterConfirmAdd(Number(p.ml ?? 250));
       return;
     case 'tracker.water.undo':
       await convexClient.mutation(api.tracker.removeWater as any, {});
+      waterConfirmRemove(Number(p.ml) || undefined);
       return;
     case 'tracker.weight.add':
       await convexClient.mutation(api.tracker.addWeight as any, { weightKg: p.kg, at: p.at });

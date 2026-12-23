@@ -27,7 +27,8 @@ import {
   hydrateTrackerLocal,
   subscribeTrackerLocal,
   undoWaterLocal,
-  waterMarkSynced,
+  waterConfirmAdd,
+  waterConfirmRemove,
   waterServerTotal,
   weightMarkSynced,
   weightsServerList,
@@ -57,7 +58,10 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
 
   useEffect(() => {
     if (!waterTodayQuery || typeof waterTodayQuery !== 'object') return;
-    waterServerTotal(Number((waterTodayQuery as any).totalMl ?? 0));
+    const amounts = Array.isArray((waterTodayQuery as any).amounts)
+      ? ((waterTodayQuery as any).amounts as number[])
+      : undefined;
+    waterServerTotal(Number((waterTodayQuery as any).totalMl ?? 0), amounts);
   }, [waterTodayQuery]);
 
   useEffect(() => {
@@ -115,38 +119,45 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
   const waterPct = waterGoalMl ? Math.min(100, Math.round((totalMl / waterGoalMl) * 100)) : 0;
 
   
+  // Water changes run one after another, so the server deletes the same entry
+  // that the local minus button removed (fast plus/minus taps stay in order).
+  const waterQueue = useRef<Promise<void>>(Promise.resolve());
+  const queueWater = (task: () => Promise<void>) => {
+    waterQueue.current = waterQueue.current.then(task, task);
+    return waterQueue.current;
+  };
+
   const addWater = (ml: number) => {
     addWaterLocal(ml);
-    void (async () => {
+    void queueWater(async () => {
       if (getConnNow() === 'offline') {
         await addPendingOp('tracker.water.add', { ml });
         return;
       }
       try {
         await addWaterServer({ ml });
-        waterMarkSynced(1, 0);
+        waterConfirmAdd(ml);
       } catch {
         await addPendingOp('tracker.water.add', { ml });
       }
-    })();
+    });
   };
 
-  
   const undoWater = () => {
-    const mode = undoWaterLocal();
-    if (mode !== 'server') return;
-    void (async () => {
+    const amount = undoWaterLocal();
+    if (!amount) return;
+    void queueWater(async () => {
       if (getConnNow() === 'offline') {
-        await addPendingOp('tracker.water.undo', {});
+        await addPendingOp('tracker.water.undo', { ml: amount });
         return;
       }
       try {
         await removeWaterServer({});
-        waterMarkSynced(0, 1);
+        waterConfirmRemove(amount);
       } catch {
-        await addPendingOp('tracker.water.undo', {});
+        await addPendingOp('tracker.water.undo', { ml: amount });
       }
-    })();
+    });
   };
 
   

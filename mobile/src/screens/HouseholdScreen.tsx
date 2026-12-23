@@ -40,7 +40,7 @@ import { QrCodeView } from '../components/QrCodeView';
 import { Collapsible } from '../components/Collapsible';
 import { HouseholdQrScannerModal } from '../components/HouseholdQrScannerModal';
 import { useTranslation } from '../lib/i18n';
-import { clearQueryCacheAndRefresh, useMutation, useQuery } from '../lib/convex-auth';
+import { clearQueryCacheAndRefresh, invalidateQueries, useMutation, useQuery } from '../lib/convex-auth';
 import { api } from '../lib/api';
 import { colors, fonts, rgbaHelper, mutedOn } from '../theme';
 import { navigate } from '../navigation/rootRef';
@@ -57,7 +57,7 @@ import {
 
 type HouseholdTab = 'today' | 'tasks' | 'shop' | 'plan' | 'more';
 
-type ShopItem = { id: string; name: string; checked: boolean; recipeTitle?: string | null; shared?: boolean };
+type ShopItem = { id: string; name: string; checked: boolean; recipeTitle?: string | null; shared?: boolean; at?: number };
 
 export function HouseholdScreen() {
   const insets = useSafeAreaInsets();
@@ -67,8 +67,6 @@ export function HouseholdScreen() {
   const cooking = useQuery(api.householdCooking.state) as any[] | undefined;
   const shoppingRows = useQuery(api.shoppingList.list) as any[] | undefined;
   const myProfile = useQuery(api.users.currentUser) as any;
-  const myRecipes = useQuery(api.recipes.list) as any[] | undefined;
-  const savedRecipes = useQuery(api.savedRecipes.list) as any[] | undefined;
 
   const createHousehold = useMutation(api.household.create);
   const makeInvite = useMutation(api.household.invite);
@@ -93,6 +91,7 @@ export function HouseholdScreen() {
   const [shop, setShop] = useState<ShopItem[]>([]);
 
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,13 +129,17 @@ export function HouseholdScreen() {
   useEffect(() => {
     if (!shoppingRows) return;
     setShop(
-      shoppingRows.map((r) => ({
-        id: String(r?._id ?? r?.id ?? ''),
-        name: String(r?.name ?? ''),
-        checked: !!r?.checked,
-        recipeTitle: r?.recipeTitle ? String(r.recipeTitle) : null,
-        shared: !!r?.householdId,
-      })),
+      shoppingRows
+        .map((r) => ({
+          id: String(r?._id ?? r?.id ?? ''),
+          name: String(r?.name ?? ''),
+          checked: !!r?.checked,
+          recipeTitle: r?.recipeTitle ? String(r.recipeTitle) : null,
+          shared: !!r?.householdId,
+          at: Number(r?.createdAt) || 0,
+        }))
+        // Same order as the shopping tab: timestamp, then id as tie-breaker.
+        .sort((a, b) => ((a.at ?? 0) - (b.at ?? 0)) || a.id.localeCompare(b.id)),
     );
   }, [shoppingRows]);
 
@@ -160,6 +163,7 @@ export function HouseholdScreen() {
       setError(e instanceof Error ? e.message : t('s.hhError'));
     } finally {
       setLoading(false);
+      setLoaded(true);
     }
   }, [t]);
 
@@ -175,8 +179,8 @@ export function HouseholdScreen() {
     try {
       await fn();
       after?.();
-      clearQueryCacheAndRefresh();
       await refresh();
+      invalidateQueries(['householdCooking']);
     } catch (e) {
       setError(e instanceof Error ? e.message : t('s.hhError'));
     } finally {
@@ -283,7 +287,6 @@ export function HouseholdScreen() {
     setShop((all) => [...all, temp]);
     setShopDraft('');
     void addShopItem({ name: value })
-      .then(() => clearQueryCacheAndRefresh())
       .catch((e) => {
         setShop((all) => all.filter((i) => i.id !== temp.id));
         setError(e instanceof Error ? e.message : t('s.hhError'));
@@ -294,7 +297,6 @@ export function HouseholdScreen() {
     const next = !item.checked;
     setShop((all) => all.map((i) => (i.id === item.id ? { ...i, checked: next } : i)));
     void toggleShopItem({ id: item.id })
-      .then(() => clearQueryCacheAndRefresh())
       .catch((e) => {
         setShop((all) => all.map((i) => (i.id === item.id ? { ...i, checked: item.checked } : i)));
         setError(e instanceof Error ? e.message : t('s.hhError'));
@@ -304,7 +306,6 @@ export function HouseholdScreen() {
   const removeShopLine = (item: ShopItem) => {
     setShop((all) => all.filter((i) => i.id !== item.id));
     void removeShopItem({ id: item.id })
-      .then(() => clearQueryCacheAndRefresh())
       .catch((e) => {
         setShop((all) => [...all, item]);
         setError(e instanceof Error ? e.message : t('s.hhError'));
@@ -327,7 +328,12 @@ export function HouseholdScreen() {
     void run(() => setCheckedMany({ ids, checked: true }));
   };
 
-  const libPage = useQuery(api.recipes.libraryPage, { search: pickTab === 'lib' ? pickQuery : '', limit: 24, offset: 0 }) as any;
+  // Recipe lists are only needed while the day picker is open. Loading them on
+  // every visit to the household tab meant three heavy queries for nothing.
+  const pickerOpen = pickDay != null;
+  const myRecipes = useQuery(pickerOpen ? api.recipes.list : null) as any[] | undefined;
+  const savedRecipes = useQuery(pickerOpen ? api.savedRecipes.list : null) as any[] | undefined;
+  const libPage = useQuery(pickerOpen && pickTab === 'lib' ? api.recipes.libraryPage : null, { search: pickTab === 'lib' ? pickQuery : '', limit: 24, offset: 0 }) as any;
   const pickerItems: any[] = useMemo(() => {
     if (pickTab === 'lib') return (libPage?.items ?? []) as any[];
     if (pickTab === 'mine') return (myRecipes ?? []) as any[];
@@ -361,7 +367,6 @@ export function HouseholdScreen() {
     const next = !tk.done;
     setTasks((all) => all.map((item) => (item.id === tk.id ? { ...item, done: next } : item)));
     void setTaskDone(tk.id, next)
-      .then(() => clearQueryCacheAndRefresh())
       .catch((e) => {
         setTasks((all) => all.map((item) => (item.id === tk.id ? { ...item, done: tk.done } : item)));
         setError(e instanceof Error ? e.message : t('s.hhError'));
@@ -398,7 +403,6 @@ export function HouseholdScreen() {
     const next = list.items.map((it, i) => (i === index ? { ...it, checked: !it.checked } : it));
     setLists((all) => all.map((l) => (l.id === list.id ? { ...l, items: next } : l)));
     void updateHouseholdList(list.id, next)
-      .then(() => clearQueryCacheAndRefresh())
       .catch((e) => {
         setLists((all) => all.map((l) => (l.id === list.id ? { ...l, items: previous } : l)));
         setError(e instanceof Error ? e.message : t('s.hhError'));
@@ -984,7 +988,7 @@ export function HouseholdScreen() {
                   ))}
                 </View>
                 <Text style={{ flex: 1, fontSize: 12.5, color: mutedOn(colors.darkButton, colors.darkButtonText, 0.85) }} numberOfLines={1}>
-                  {members.length} {tn('s.hhMembers', members.length)}
+                  {loaded ? members.length : '…'} {tn('s.hhMembers', members.length)}
                 </Text>
                 <Pressable onPress={() => void shareCode()} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.accent, opacity: pressed ? 0.8 : 1 }]}>
                   <Sparkles size={13} color={colors.accentText} />
@@ -993,9 +997,9 @@ export function HouseholdScreen() {
               </View>
 
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
-                <HeroStat value={openShop.length} label={tn('s.hhShoppingOpen', openShop.length)} />
-                <HeroStat value={openTasks.length} label={tn('s.hhTasksSection', openTasks.length)} />
-                <HeroStat value={plan.length} label={t('s.hhPlanSection')} />
+                <HeroStat value={loaded ? openShop.length : '…'} label={tn('s.hhShoppingOpen', openShop.length)} />
+                <HeroStat value={loaded ? openTasks.length : '…'} label={tn('s.hhTasksSection', openTasks.length)} />
+                <HeroStat value={loaded ? plan.length : '…'} label={t('s.hhPlanSection')} />
               </View>
             </>
           ) : (
@@ -1034,7 +1038,11 @@ export function HouseholdScreen() {
         ) : null}
 
         <View style={{ paddingHorizontal: 18, paddingTop: 14 }}>
-          {!hasHousehold ? setupView : tab === 'today' ? todayView : tab === 'tasks' ? tasksView : tab === 'shop' ? shopView : tab === 'plan' ? planView : moreView}
+          {household === undefined || (hasHousehold && !loaded) ? (
+            <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+              <ActivityIndicator color={colors.accentInk} />
+            </View>
+          ) : !hasHousehold ? setupView : tab === 'today' ? todayView : tab === 'tasks' ? tasksView : tab === 'shop' ? shopView : tab === 'plan' ? planView : moreView}
         </View>
       </ScrollView>
 
@@ -1161,7 +1169,7 @@ const inputStyle = {
   marginBottom: 10,
 } as const;
 
-function HeroStat({ value, label }: { value: number; label: string }) {
+function HeroStat({ value, label }: { value: number | string; label: string }) {
   return (
     <View style={{ flex: 1, borderRadius: 16, backgroundColor: rgbaHelper(colors.darkButtonText, 0.12), paddingHorizontal: 12, paddingVertical: 11 }}>
       <Text style={{ fontSize: 22, fontWeight: '900', color: colors.darkButtonText, letterSpacing: -0.4 }}>{value}</Text>

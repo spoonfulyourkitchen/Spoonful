@@ -489,7 +489,8 @@ ops['shoppingList.list'] = {
     const { data, error } = await supabase
       .from('shopping_list_items')
       .select('*')
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true });
     if (error) throw rowError(error);
     return (data ?? []).map(mapShopping);
   },
@@ -1311,10 +1312,16 @@ ops['tracker.waterToday'] = {
       .from('water_logs')
       .select('*')
       .eq('user_id', uid)
-      .gte('logged_at', start.getTime());
+      .gte('logged_at', start.getTime())
+      .order('logged_at', { ascending: true })
+      .order('id', { ascending: true });
     if (error) throw rowError(error);
     const rows: any[] = data ?? [];
-    return { totalMl: rows.reduce((sum, r) => sum + Number(r.ml ?? 0), 0), glasses: rows.length };
+    return {
+      totalMl: rows.reduce((sum, r) => sum + Number(r.ml ?? 0), 0),
+      glasses: rows.length,
+      amounts: rows.map((r) => Number(r.ml ?? 0)),
+    };
   },
 };
 ops['tracker.addWater'] = {

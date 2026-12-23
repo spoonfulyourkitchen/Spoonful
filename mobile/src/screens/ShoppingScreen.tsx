@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp, Plus, ShoppingCart, Trash2, UsersRound } from 'lucide-react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { colors, rgbaHelper } from '../theme';
 import { Page } from '../navigation/Shell';
@@ -18,12 +19,14 @@ import {
 import { showNotice } from '../components/AppNotice';
 import {
   addPendingOp,
+  getConnNow,
   pendingOpsCount,
   pendingSettleDelay,
   subscribePendingOps,
 } from '../lib/offline';
 
 const INPUT_DRAFT = 'shopping-input';
+const MIGRATION_KEY = 'spoonful:shopping-local-migrated';
 
 type Item = LocalShoppingItem & { shared?: boolean };
 
@@ -44,14 +47,18 @@ export function ShoppingScreen() {
   const migrated = useRef(false);
 
   const mapRows = useCallback(
-    (list: any[]): Item[] => list.map((r) => ({
-      id: String(r?._id ?? r?.id ?? ''),
-      name: String(r?.name ?? ''),
-      checked: !!r?.checked,
-      recipeTitle: r?.recipeTitle ? String(r.recipeTitle) : null,
-      at: Number(r?.createdAt) || 0,
-      shared: !!r?.householdId,
-    })),
+    (list: any[]): Item[] => list
+      .map((r) => ({
+        id: String(r?._id ?? r?.id ?? ''),
+        name: String(r?.name ?? ''),
+        checked: !!r?.checked,
+        recipeTitle: r?.recipeTitle ? String(r.recipeTitle) : null,
+        at: Number(r?.createdAt) || 0,
+        shared: !!r?.householdId,
+      }))
+      // Stable order: items created together share the same timestamp, so the
+      // server order alone can change between two responses (list jumping).
+      .sort((a, b) => (a.at - b.at) || a.id.localeCompare(b.id)),
     [],
   );
 
@@ -59,7 +66,9 @@ export function ShoppingScreen() {
     let alive = true;
     hydrateShoppingLocal().then(() => {
       if (!alive) return;
-      if (!synced) {
+      // The old on-device list is only a fallback while offline. Showing it
+      // online flashed deleted items and old counts on every visit.
+      if (!synced && getConnNow() === 'offline') {
         const local = getShoppingLocal();
         if (local.length) setItems(local.map((i) => ({ ...i })));
       }
@@ -91,13 +100,25 @@ export function ShoppingScreen() {
   useEffect(() => {
     if (!rows || migrated.current || rows.length) return;
     migrated.current = true;
-    const local = getShoppingLocal();
-    if (!local.length) return;
-    void addMany({ items: local.map((i) => ({ name: i.name, recipeTitle: i.recipeTitle ?? null })) })
-      .then(() => {
-        resetShoppingLocal();
-      })
-      .catch(() => undefined);
+    void (async () => {
+      // Import the old on-device list once. Without the flag, emptying the
+      // server list later brought already deleted items back from the snapshot.
+      try {
+        const done = await AsyncStorage.getItem(MIGRATION_KEY);
+        if (done) {
+          resetShoppingLocal();
+          return;
+        }
+        await AsyncStorage.setItem(MIGRATION_KEY, '1');
+      } catch {}
+      const local = getShoppingLocal();
+      if (!local.length) return;
+      void addMany({ items: local.map((i) => ({ name: i.name, recipeTitle: i.recipeTitle ?? null })) })
+        .then(() => {
+          resetShoppingLocal();
+        })
+        .catch(() => undefined);
+    })();
   }, [rows, addMany]);
 
   useEffect(() => {
@@ -164,7 +185,10 @@ export function ShoppingScreen() {
   };
 
   const undoRemove = (back: Item) => {
-    setItems((all) => (all.some((i) => i.id === back.id) ? all : [...all, back]));
+    setItems((all) => {
+      if (all.some((i) => i.id === back.id)) return all;
+      return [...all, back].sort((a, b) => (a.at - b.at) || a.id.localeCompare(b.id));
+    });
     void addItem({ name: back.name, recipeTitle: back.recipeTitle ?? null })
       .catch(() => undefined);
   };

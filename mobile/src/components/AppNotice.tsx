@@ -42,6 +42,9 @@ function useNotice(): Notice | null {
 }
 
 const AUTO_HIDE_MS = 3200;
+// Notices with an Undo action also disappear on their own. Before, every
+// "removed · Undo" banner stayed on screen forever and covered the header.
+const AUTO_HIDE_ACTION_MS = 5000;
 
 export function AppNoticeHost() {
   const notice = useNotice();
@@ -68,8 +71,8 @@ export function AppNoticeHost() {
     enter.setValue(0);
     Animated.spring(enter, { toValue: 1, damping: 16, stiffness: 200, mass: 0.8, useNativeDriver: true }).start();
     const hasActions = !!notice.actions?.length;
-    if (hasActions || notice.tone === 'error') return;
-    const timer = setTimeout(() => dismissNotice(), AUTO_HIDE_MS);
+    if (notice.tone === 'error') return;
+    const timer = setTimeout(() => dismissNotice(), hasActions ? AUTO_HIDE_ACTION_MS : AUTO_HIDE_MS);
     return () => clearTimeout(timer);
   }, [notice, enter, drag]);
 

@@ -126,15 +126,82 @@ type CacheEntry = { data: any; at: number };
 const queryCache = new Map<string, CacheEntry>();
 const keyListeners = new Map<string, Set<() => void>>();
 
-type InFlight = { promise: Promise<void>; epoch: number; token: object };
+type InFlight = { promise: Promise<void>; token: object };
 const inFlight = new Map<string, InFlight>();
 
-// Every mutation increases the epoch. A query result that started before the
-// mutation is dropped, so an old server answer can never overwrite a newer
-// local state.
-let mutationEpoch = 0;
+// Each query key has its own generation. When a key is invalidated, its
+// generation rises and an older in-flight answer for that key is dropped, so
+// it can never overwrite a newer local state. Other keys are not affected.
+const keyGeneration = new Map<string, number>();
 const QUERY_STALE_MS = 30_000;
 const queryStamps = new WeakMap<object, number>();
+
+// Mutations that are still running, per namespace. Queries of the same area
+// wait for them, so a response from an intermediate server state can never
+// replace the optimistic UI (no flicker / rollback on fast taps).
+const pendingMutations = new Map<string, number>();
+
+function namespaceTargets(mutationKey?: string): string[] | undefined {
+  const ns = String(mutationKey ?? '').split('.')[0];
+  return mutationKey ? NAMESPACE_ALIASES[ns] ?? [ns] : undefined;
+}
+
+function keyNamespace(key: string): string {
+  const refKey = key.slice(0, Math.max(0, key.indexOf('|')));
+  return refKey.split('.')[0];
+}
+
+function isBlockedByPendingMutation(key: string): boolean {
+  if (!pendingMutations.size) return false;
+  const ns = keyNamespace(key);
+  for (const pendingNs of pendingMutations.keys()) {
+    const targets = NAMESPACE_ALIASES[pendingNs] ?? [pendingNs];
+    if (targets.includes(ns)) return true;
+  }
+  return false;
+}
+
+function hasPendingForTargets(targets?: string[]): boolean {
+  if (!pendingMutations.size) return false;
+  if (!targets) return true;
+  for (const pendingNs of pendingMutations.keys()) {
+    const t = NAMESPACE_ALIASES[pendingNs] ?? [pendingNs];
+    if (t.some((x) => targets.includes(x))) return true;
+  }
+  return false;
+}
+
+function markStale(targets?: string[]) {
+  const keys = new Set<string>([...queryCache.keys(), ...inFlight.keys()]);
+  for (const key of keys) {
+    const refKey = key.slice(0, Math.max(0, key.indexOf('|')));
+    const hit = !targets || targets.some((t) => refKey === t || refKey.startsWith(t + '.'));
+    if (!hit) continue;
+    keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1);
+    inFlight.delete(key);
+    const entry = queryCache.get(key);
+    if (entry) entry.at = 0;
+  }
+}
+
+function beginMutation(mutationKey?: string) {
+  const ns = String(mutationKey ?? '').split('.')[0] || '*';
+  pendingMutations.set(ns, (pendingMutations.get(ns) ?? 0) + 1);
+  markStale(namespaceTargets(mutationKey));
+}
+
+function endMutation(mutationKey?: string, refresh = true) {
+  const ns = String(mutationKey ?? '').split('.')[0] || '*';
+  const left = Math.max(0, (pendingMutations.get(ns) ?? 1) - 1);
+  if (left > 0) pendingMutations.set(ns, left);
+  else pendingMutations.delete(ns);
+  if (!refresh) return;
+  const targets = namespaceTargets(mutationKey);
+  markStale(targets);
+  // Refetch only when no related mutation is still running; then the server
+  // data contains every change and replaces the optimistic state in one step.
+  if (!hasPendingForTargets(targets)) bumpTick();
+}
 
 // Time when the query layer last wrote this data object (server data).
 export function queryDataStamp(data: unknown): number {
@@ -147,7 +214,9 @@ function notifyKey(key: string) {
 }
 
 function clearQueryCache() {
-  mutationEpoch += 1;
+  const keys = new Set<string>([...queryCache.keys(), ...inFlight.keys()]);
+  for (const key of keys) keyGeneration.set(key, (keyGeneration.get(key) ?? 0) + 1);
+  pendingMutations.clear();
   queryCache.clear();
   inFlight.clear();
 }
@@ -170,31 +239,22 @@ const NAMESPACE_ALIASES: Record<string, string[]> = {
 };
 
 function invalidateAllQueries() {
-  mutationEpoch += 1;
-  for (const entry of queryCache.values()) entry.at = 0;
+  markStale(undefined);
   bumpTick();
 }
 
-function invalidateForMutation(mutationKey?: string) {
-  mutationEpoch += 1;
-  const ns = String(mutationKey ?? '').split('.')[0];
-  const targets = mutationKey ? NAMESPACE_ALIASES[ns] : undefined;
-  for (const [key, entry] of queryCache) {
-    if (!targets) {
-      entry.at = 0;
-      continue;
-    }
-    const refKey = key.slice(0, Math.max(0, key.indexOf('|')));
-    if (targets.some((t) => refKey === t || refKey.startsWith(t + '.'))) entry.at = 0;
-  }
+// Targeted invalidation for direct Supabase writes (lib/household.ts) without
+// throwing away unrelated cached data.
+export function invalidateQueries(namespaces: string[]) {
+  markStale(namespaces);
   bumpTick();
 }
 
 function loadQuery(key: string, ref: any, args: any, uid: string): Promise<void> {
-  const epoch = mutationEpoch;
+  const gen = keyGeneration.get(key) ?? 0;
   const existing = inFlight.get(key);
-  // One request per key and epoch, shared by every component that asks for it.
-  if (existing && existing.epoch === epoch) return existing.promise;
+  // One request per key, shared by every component that asks for it.
+  if (existing) return existing.promise;
   const token = {};
   const run = (async () => {
     let attempt = 0;
@@ -202,7 +262,7 @@ function loadQuery(key: string, ref: any, args: any, uid: string): Promise<void>
       for (;;) {
         try {
           const result = await runOp(ref, 'query', uid, args);
-          if (mutationEpoch !== epoch) return;
+          if ((keyGeneration.get(key) ?? 0) !== gen) return;
           if (result && typeof result === 'object') queryStamps.set(result, Date.now());
           queryCache.set(key, { data: result, at: Date.now() });
           notifyKey(key);
@@ -212,7 +272,7 @@ function loadQuery(key: string, ref: any, args: any, uid: string): Promise<void>
           if (attempt >= 3) return;
           attempt += 1;
           await new Promise((r) => setTimeout(r, 4000 * attempt));
-          if (mutationEpoch !== epoch) return;
+          if ((keyGeneration.get(key) ?? 0) !== gen) return;
         }
       }
     } finally {
@@ -220,7 +280,7 @@ function loadQuery(key: string, ref: any, args: any, uid: string): Promise<void>
       if (cur && cur.token === token) inFlight.delete(key);
     }
   })();
-  inFlight.set(key, { promise: run, epoch, token });
+  inFlight.set(key, { promise: run, token });
   return run;
 }
 
@@ -252,7 +312,9 @@ export function useQuery(ref: any, args?: any): any {
     // On mount / navigation: reuse fresh cache, else refresh in the background.
     const entry = queryCache.get(key);
     if (!entry || entry.at === 0 || Date.now() - entry.at >= QUERY_STALE_MS) {
-      void loadQuery(key, latest.current.ref, latest.current.args, uid);
+      if (!isBlockedByPendingMutation(key)) {
+        void loadQuery(key, latest.current.ref, latest.current.args, uid);
+      }
     }
     return () => {
       cancelled = true;
@@ -267,6 +329,7 @@ export function useQuery(ref: any, args?: any): any {
   // On a mutation tick: only refetch entries that were marked stale (at = 0).
   useEffect(() => {
     if (!uid || !latest.current.ref) return;
+    if (isBlockedByPendingMutation(key)) return;
     const entry = queryCache.get(key);
     if (entry && entry.at > 0) return;
     void loadQuery(key, latest.current.ref, latest.current.args, uid);
@@ -279,13 +342,18 @@ export function useMutation(ref: any) {
   const { user } = useAuth();
   return useCallback(
     async (args?: any) => {
+      const key = ref?.key;
+      beginMutation(key);
+      let ok = false;
       try {
         const uid = user?.id ?? (await requireUserId());
         const result = await runOp(ref, 'mutation', uid, args ?? {});
-        invalidateForMutation(ref?.key);
+        ok = true;
         return result;
       } catch (e) {
         throw toError(e);
+      } finally {
+        endMutation(key, ok);
       }
     },
     [ref, user?.id],
@@ -486,9 +554,16 @@ export function useAuthActions() {
 
 export const convexClient = {
   async mutation(ref: any, args?: any) {
-    const result = await runOp(ref, 'mutation', null, args ?? {});
-    invalidateForMutation(ref?.key);
-    return result;
+    const key = ref?.key;
+    beginMutation(key);
+    let ok = false;
+    try {
+      const result = await runOp(ref, 'mutation', null, args ?? {});
+      ok = true;
+      return result;
+    } finally {
+      endMutation(key, ok);
+    }
   },
   async query(ref: any, args?: any) {
     return runOp(ref, 'query', null, args ?? {});

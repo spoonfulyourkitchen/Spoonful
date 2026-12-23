@@ -47,6 +47,7 @@ import { seasonalTerms, pantryTerms } from '../lib/seasonal';
 
 const PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 300;
+const META_CACHE_KEY = 'spoonful:library-meta';
 
 const SORTS: { value: 'title' | 'quick' | 'calories' | 'newest'; label: string; labelKey?: string }[] = [
   { value: 'title', label: 'A–Z' },
@@ -84,6 +85,22 @@ export function LibraryScreen() {
   const [difficulty, setDifficulty] = useState('all');
   const [diets, setDiets] = useState<string[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [metaWanted, setMetaWanted] = useState(false);
+  const [metaCached, setMetaCached] = useState<any>(null);
+  useEffect(() => {
+    if (filtersOpen) setMetaWanted(true);
+  }, [filtersOpen]);
+  useEffect(() => {
+    let alive = true;
+    AsyncStorage.getItem(META_CACHE_KEY)
+      .then((raw) => {
+        if (!alive || !raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') setMetaCached(parsed);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
   const [cuisineOpen, setCuisineOpen] = useState(false);
   const [cuisineQuery, setCuisineQuery] = useState('');
   
@@ -242,7 +259,15 @@ export function LibraryScreen() {
   const loadingRef = useRef(false);
   const listRef = useRef<any>(null);
 
-  const meta = useQuery(api.recipes.libraryMeta);
+  // The catalog meta (filter choices) is only needed when the filter sheet
+  // opens. Asking for it at every library start cost an extra slow RPC.
+  const metaLive = useQuery(metaWanted ? api.recipes.libraryMeta : null);
+  useEffect(() => {
+    if (!metaLive || typeof metaLive !== 'object') return;
+    setMetaCached(metaLive);
+    AsyncStorage.setItem(META_CACHE_KEY, JSON.stringify(metaLive)).catch(() => {});
+  }, [metaLive]);
+  const meta = metaLive ?? metaCached;
   
 
   const queryArgs = useMemo(
@@ -517,7 +542,7 @@ export function LibraryScreen() {
 
   const listHeader = (
     <>
-      <PageHeader eyebrow={t('library.explore')} title={t('library.title')} subtitle={`${total || '…'} ${tn('library.recipes', Number(total) || 0)}`} />
+      <PageHeader eyebrow={t('library.explore')} title={t('library.title')} subtitle={`${loadedOnce || total > 0 ? total : '…'} ${tn('library.recipes', Number(total) || 0)}`} />
 
       {reportNote ? (
         <View style={{ marginTop: 10, borderRadius: 12, backgroundColor: colors.accentSoft, paddingHorizontal: 12, paddingVertical: 9 }}>
