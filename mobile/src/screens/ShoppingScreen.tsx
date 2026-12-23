@@ -7,7 +7,7 @@ import { Page } from '../navigation/Shell';
 import { EmptyState, PageHeader } from '../components/ui';
 import { useTranslation } from '../lib/i18n';
 import { clearDraft, loadDraft, saveDraft } from '../lib/draft';
-import { clearQueryCacheAndRefresh, useMutation, useQuery } from '../lib/convex-auth';
+import { useMutation, useQuery } from '../lib/convex-auth';
 import { api } from '../lib/api';
 import {
   getShoppingLocal,
@@ -78,7 +78,6 @@ export function ShoppingScreen() {
   useEffect(() => {
     if (!rows) return;
     setSynced(true);
-    // A queued change is ahead of this answer: never overwrite what the user did.
     if (pending > 0) return;
     const delay = pendingSettleDelay();
     if (!delay) {
@@ -97,7 +96,6 @@ export function ShoppingScreen() {
     void addMany({ items: local.map((i) => ({ name: i.name, recipeTitle: i.recipeTitle ?? null })) })
       .then(() => {
         resetShoppingLocal();
-        clearQueryCacheAndRefresh();
       })
       .catch(() => undefined);
   }, [rows, addMany]);
@@ -137,7 +135,6 @@ export function ShoppingScreen() {
     setName('');
     void clearDraft(INPUT_DRAFT);
     void addItem({ name: value })
-      .then(() => clearQueryCacheAndRefresh())
       .catch((e) => {
         setItems((all) => all.filter((i) => i.id !== temp.id));
         showNotice({ title: e instanceof Error ? e.message : t('s.hhError'), tone: 'error' });
@@ -148,9 +145,7 @@ export function ShoppingScreen() {
     const next = !item.checked;
     setItems((all) => all.map((i) => (i.id === item.id ? { ...i, checked: next } : i)));
     void toggleItem({ id: item.id })
-      .then(() => clearQueryCacheAndRefresh())
       .catch(() => {
-        // The server gets more time in the queue; the checkbox stays as tapped.
         void addPendingOp('shopping.toggle', { id: item.id });
       });
   };
@@ -163,7 +158,6 @@ export function ShoppingScreen() {
       actions: [{ label: t('s.undo'), onPress: () => undoRemove(item) }],
     });
     void removeItem({ id: item.id })
-      .then(() => clearQueryCacheAndRefresh())
       .catch(() => {
         void addPendingOp('shopping.remove', { id: item.id });
       });
@@ -172,14 +166,12 @@ export function ShoppingScreen() {
   const undoRemove = (back: Item) => {
     setItems((all) => (all.some((i) => i.id === back.id) ? all : [...all, back]));
     void addItem({ name: back.name, recipeTitle: back.recipeTitle ?? null })
-      .then(() => clearQueryCacheAndRefresh())
       .catch(() => undefined);
   };
 
   const clearDone = () => {
     setItems((all) => all.filter((i) => !i.checked));
     void clearChecked({})
-      .then(() => clearQueryCacheAndRefresh())
       .catch(() => {
         void addPendingOp('shopping.clearChecked', {});
       });

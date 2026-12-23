@@ -27,7 +27,7 @@ import { StepPhotoSlideshow, StepPhotoStrip, useStepPhotos } from '../components
 import { ReportPhotoButton } from '../components/ReportPhotoButton';
 import { CollectionModal } from '../components/CollectionModal';
 import { useTranslation } from '../lib/i18n';
-import { tr2, localeFor } from '../lib/hardcoded-l10n';
+import { tr2 } from '../lib/hardcoded-l10n';
 import { addPendingOp, applyCachedList, getConnNow } from '../lib/offline';
 import { LibraryRecipe, difficultyLabel, formatCuisine, recipeLines, totalMinutes } from '../lib/recipe';
 import { getRecipeTranslation, rememberRecipeTranslation } from '../lib/recipe-translation-cache';
@@ -40,7 +40,6 @@ export function RecipeDetailScreen({ route }: any) {
   const { t, lang } = useTranslation();
   const { recipeId, source = 'library', recipe: inlineRecipe, guides: routeGuides } = route.params ?? {};
   const detailSource = source as string;
-  // Writing to the recipe store during render is a side effect; keep it in an effect.
   useEffect(() => {
     if (inlineRecipe) rememberRecipe(inlineRecipe);
   }, [inlineRecipe]);
@@ -65,8 +64,6 @@ export function RecipeDetailScreen({ route }: any) {
 
   useEffect(() => {
     let alive = true;
-    // AI recipes are already written in the app language; running them through
-    // the translator again is what produced foreign titles and dishes.
     const generated = detailSource === 'assistant' || detailSource === 'video';
     if (!recipe || !lang || lang === 'en' || generated) {
       setTranslated(null);
@@ -135,8 +132,11 @@ export function RecipeDetailScreen({ route }: any) {
   const [saveOptimistic, setSaveOptimistic] = useState<boolean | null>(null);
   const [collectionPickerOpen, setCollectionPickerOpen] = useState(false);
   useEffect(() => {
-    setSaveOptimistic(null);
-  }, [savedOnServer]);
+    // Only drop the optimistic state when the server agrees with it.
+    // A cached list that is still old must not flip the button back.
+    if (saveOptimistic === null) return;
+    if (savedOnServer === saveOptimistic) setSaveOptimistic(null);
+  }, [savedOnServer, saveOptimistic]);
   const isSaved = (saveOptimistic ?? savedOnServer ?? false) && detailSource !== 'mine';
   const savePop = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -282,7 +282,6 @@ export function RecipeDetailScreen({ route }: any) {
   const confirmLog = async () => {
     if (!recipe || logBusy) return;
     const portions = Math.max(1, Math.min(12, logPortions));
-    // Keep the real value in the tracker; only the view rounds it.
     const r1 = (v: number) => Math.round(v * 10) / 10;
     const tempEntry = {
       _id: `tmp-log-${Date.now()}`,
@@ -336,7 +335,6 @@ export function RecipeDetailScreen({ route }: any) {
         text: t('recipe.deleteRecipe'),
         style: 'destructive',
         onPress: () => {
-          // The recipe disappears right away; the server call runs in the background.
           applyCachedList<any>('mine', (prev) =>
             prev.filter((r) => String(r?._id ?? r?.id ?? '') !== String(recipeId)),
           );
@@ -401,6 +399,29 @@ export function RecipeDetailScreen({ route }: any) {
       >
         <View>
           <RecipeImage uri={recipe.imageUrl} style={{ width: '100%', height: 250 }} />
+          {recipe.imageCredit ? (
+            <View
+              pointerEvents="none"
+              style={{ position: 'absolute', top: insets.top + 14, left: 64, right: 64, alignItems: 'center' }}
+            >
+              <Text
+                numberOfLines={2}
+                style={{
+                  fontSize: 9,
+                  lineHeight: 12,
+                  color: '#FFFFFF',
+                  backgroundColor: 'rgba(0,0,0,0.45)',
+                  paddingHorizontal: 6,
+                  paddingVertical: 2,
+                  borderRadius: 6,
+                  overflow: 'hidden',
+                  textAlign: 'center',
+                }}
+              >
+                {`© ${recipe.imageCredit.replace(' / ', ' · ')}`}
+              </Text>
+            </View>
+          ) : null}
           <View style={{ position: 'absolute', top: insets.top + 10, left: 12, flexDirection: 'row', gap: 8 }}>
             <Pressable ref={backTarget.ref as any} collapsable={false} onPress={backTarget.onPress} style={roundBtn}>
               <ArrowLeft size={20} color={colors.textPrimary} strokeWidth={2.2} />

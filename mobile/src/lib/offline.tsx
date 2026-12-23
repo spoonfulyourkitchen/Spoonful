@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { Alert, AppState, Text } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SUPABASE_URL } from '../config';
-import { convexClient } from './convex-auth';
+import { convexClient, queryDataStamp } from './convex-auth';
 import { api } from './api';
 import { uploadPhotoToServer } from './photo';
 import { useTranslation } from './i18n';
@@ -141,11 +141,6 @@ export function pendingOpsCount(): number {
 
 let settleUntil = 0;
 
-/**
- * How long the screens keep their optimistic state after the last queued
- * request. Stacked actions buy more time, so a slow server echo cannot flip
- * the UI back for a moment.
- */
 export function pendingSettleDelay(): number {
   return Math.max(0, settleUntil - Date.now());
 }
@@ -209,8 +204,6 @@ export async function addPendingOp(kind: string, payload: any) {
 
   emitPending();
   await persistPendingOps();
-  // A queued change should reach the server soon, but not before the direct
-  // request above had its chance to fail.
   if (conn !== 'offline') setTimeout(() => { void flushPendingOps(); }, 1200);
 }
 
@@ -368,7 +361,6 @@ export async function flushPendingOps() {
         const stored = pendingOps.find((o) => o.id === op.id);
         if (stored) stored.tries = tries;
         await persistPendingOps();
-        // Give the server many chances instead of dropping the change.
         if (tries >= 12) {
           await removePendingOps([op.id]);
           continue;
@@ -411,13 +403,13 @@ export async function hydrateOfflineCaches(keys: string[]) {
   } catch {  }
 }
 
-type ListEntry = { value: unknown[] | undefined; listeners: Set<() => void> };
+type ListEntry = { value: unknown[] | undefined; listeners: Set<() => void>; localAt: number };
 const listStore = new Map<string, ListEntry>();
 
 function listEntry(key: string): ListEntry {
   let entry = listStore.get(key);
   if (!entry) {
-    entry = { value: cacheRead<unknown[]>(key), listeners: new Set() };
+    entry = { value: cacheRead<unknown[]>(key), listeners: new Set(), localAt: 0 };
     listStore.set(key, entry);
   }
   return entry;
@@ -427,19 +419,16 @@ function emitList(key: string) {
   listEntry(key).listeners.forEach((listener) => listener());
 }
 
-/** Writes a list locally and updates every mounted screen at once. */
 export function setCachedList<T>(key: string, next: T[]) {
   listEntry(key).value = next;
   void cacheWrite(key, next);
   emitList(key);
 }
 
-/**
- * Changes a list immediately, before the server answers. The screens that show
- * the same list (kitchen, dashboard counters, library) all update in this frame.
- */
 export function applyCachedList<T>(key: string, updater: (prev: T[]) => T[]) {
-  setCachedList<T>(key, updater((listEntry(key).value ?? []) as T[]));
+  const entry = listEntry(key);
+  entry.localAt = Date.now();
+  setCachedList<T>(key, updater((entry.value ?? []) as T[]));
 }
 
 export function useCachedList<T>(key: string, live: T[] | undefined) {
@@ -457,14 +446,24 @@ export function useCachedList<T>(key: string, live: T[] | undefined) {
 
   useEffect(() => {
     if (conn === 'offline' || !Array.isArray(live)) return;
-    // The server is still catching up: keep what the user just did on screen.
     if (pending > 0) return;
+    // Never replace a newer local (optimistic) state with older server data.
+    const entryNow = listEntry(key);
+    const stamp = queryDataStamp(live);
+    if (stamp && stamp < entryNow.localAt) return;
     const delay = pendingSettleDelay();
     if (!delay) {
+      entryNow.localAt = 0;
       setCachedList<T>(key, live);
       return;
     }
-    const timer = setTimeout(() => setCachedList<T>(key, live), delay);
+    const timer = setTimeout(() => {
+      const current = listEntry(key);
+      const currentStamp = queryDataStamp(live);
+      if (currentStamp && currentStamp < current.localAt) return;
+      current.localAt = 0;
+      setCachedList<T>(key, live);
+    }, delay);
     return () => clearTimeout(timer);
   }, [key, live, conn, pending]);
 

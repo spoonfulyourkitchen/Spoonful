@@ -26,7 +26,7 @@ import { TutorialTarget } from '../components/TutorialTarget';
 import { tutorialAction, useTutorialTarget } from '../lib/tutorial';
 import { RecipeImage } from '../components/RecipeImage';
 import { LibraryRecipe, asRecipeFromDoc, formatCuisine, formatDiet, difficultyLabel, translateSearchTerm, totalMinutes } from '../lib/recipe';
-import { getRecipeTranslation, rememberRecipeTranslation, useTranslatedTexts } from '../lib/recipe-translation-cache';
+import { useTranslatedTexts } from '../lib/recipe-translation-cache';
 
 const ONBOARDING_LIBRARY_CUISINES: Record<string, string> = {
   cItalian: 'Italian', cAsian: 'Asian', cMexican: 'Mexican',
@@ -408,9 +408,6 @@ export function LibraryScreen() {
   const toggleDiet = (d: string) =>
     setDiets((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]));
 
-  // Die Reihenfolge kommt vom Server: Rezepte mit Bild zuerst, danach die
-  // gewählte Sortierung. Nicht clientseitig umsortieren, sonst springen die
-  // Einträge beim Nachladen.
   const orderedItems = useMemo(() => items, [items]);
 
   const titleTexts = useTranslatedTexts(
@@ -418,32 +415,9 @@ export function LibraryScreen() {
     lang,
   );
 
-  useEffect(() => {
-    if (lang === 'en' || !orderedItems.length) return;
-    let alive = true;
-    void (async () => {
-      for (const item of orderedItems.slice(0, 4)) {
-        if (!alive) return;
-        const key = String(item.id ?? '');
-        if (!key || getRecipeTranslation(key, lang)) continue;
-        try {
-          const res: any = await runOp(api.translate.translateRecipe, 'action', null, {
-            recipeKey: key,
-            targetLanguage: lang,
-            title: item.title ?? '',
-            description: item.description ?? '',
-            ingredients: item.ingredients ?? [],
-            steps: item.steps ?? [],
-          });
-          if (!alive) return;
-          rememberRecipeTranslation(key, lang, res);
-        } catch {}
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [lang, orderedItems]);
+  // Recipe cards only show the title, which useTranslatedTexts translates on
+  // demand. The full recipe text is translated when the detail page opens.
+
 
   const cuisineOptions = useMemo(
     

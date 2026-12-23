@@ -706,8 +706,10 @@ ops['shoppingList.clearAll'] = {
 
 ops['calorieEntries.list'] = {
   async query({ uid }) {
+    // Only the recent history is shown (today, recent meals, weekly report).
+    const since = Date.now() - 120 * 24 * 60 * 60 * 1000;
     const { data, error } = await supabase
-      .from('calorie_entries').select('*').eq('user_id', uid).order('eaten_at', { ascending: false });
+      .from('calorie_entries').select('*').eq('user_id', uid).gte('eaten_at', since).order('eaten_at', { ascending: false });
     if (error) throw rowError(error);
     return (data ?? []).map(mapCalorie);
   },
@@ -1395,7 +1397,7 @@ ops['translate.translateRecipe'] = {
     if (!key || !lang || lang === 'en') return null;
 
     const { data: cached, error: readErr } = await supabase
-      .from('recipe_translations').select('*').eq('recipe_key', key).eq('language', lang).maybeSingle();
+      .from('recipe_i18n_cache').select('title, description, ingredients, steps').eq('recipe_id', key).eq('lang', lang).maybeSingle();
     if (readErr) throw rowError(readErr);
     if (cached) {
       const cachedDescription = typeof cached.description === 'string' ? cached.description.trim() : '';
@@ -1423,16 +1425,18 @@ ops['translate.translateRecipe'] = {
     );
 
     try {
-      const { error: saveErr } = await supabase.rpc('save_translation', {
-        p: {
-          recipeKey: key,
-          language: lang,
+      const { error: saveErr } = await supabase.from('recipe_i18n_cache').upsert(
+        {
+          recipe_id: key,
+          lang,
           title: translated.title,
           description: translated.description ?? '',
           ingredients: translated.ingredients,
           steps: translated.steps,
+          updated_at: new Date().toISOString(),
         },
-      });
+        { onConflict: 'recipe_id,lang' },
+      );
       if (saveErr) console.warn('[spoonful] translation cache failed', saveErr.message);
     } catch (e) {
       console.warn('[spoonful] translation cache failed', e instanceof Error ? e.message : e);

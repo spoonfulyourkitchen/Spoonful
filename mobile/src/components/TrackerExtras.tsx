@@ -3,13 +3,13 @@ import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-nativ
 import { Camera, Droplets, Minus, ScanLine, Search, TrendingDown, TrendingUp } from 'lucide-react-native';
 import { markReviewAction } from '../lib/review';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useMutation } from '../lib/convex-auth';
-import { api, runOp } from '../lib/api';
+import { useMutation, useQuery } from '../lib/convex-auth';
+import { api } from '../lib/api';
 import { colors } from '../theme';
 import { GlassCard } from './ui';
 import { Collapsible } from './Collapsible';
 import { useTranslation } from '../lib/i18n';
-import { tr2, localeFor } from '../lib/hardcoded-l10n';
+import { localeFor } from '../lib/hardcoded-l10n';
 import { searchFoods, productByBarcode, scaleToPortion, type FoodHit } from '../lib/foodFacts';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { subscribePendingBarcode, takePendingBarcode } from '../lib/scan-bus';
@@ -47,19 +47,22 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
   const waterLocal = useSyncExternalStore(subscribeTrackerLocal, getWaterLocal, getWaterLocal);
   const weightLocal = useSyncExternalStore(subscribeTrackerLocal, getWeightsLocal, getWeightsLocal);
 
+  // Cached queries: no new request on every tab switch, and fresh data after a change.
+  const waterTodayQuery = useQuery(api.tracker.waterToday as any);
+  const weightsQuery = useQuery(api.tracker.weights as any);
+
   useEffect(() => {
     void hydrateTrackerLocal();
-    void (async () => {
-      try {
-        const res: any = await runOp(api.tracker.waterToday, 'query', null, {});
-        waterServerTotal(Number(res?.totalMl ?? 0));
-      } catch {}
-      try {
-        const rows: any = await runOp(api.tracker.weights, 'query', null, {});
-        if (Array.isArray(rows)) weightsServerList(rows);
-      } catch {}
-    })();
   }, []);
+
+  useEffect(() => {
+    if (!waterTodayQuery || typeof waterTodayQuery !== 'object') return;
+    waterServerTotal(Number((waterTodayQuery as any).totalMl ?? 0));
+  }, [waterTodayQuery]);
+
+  useEffect(() => {
+    if (Array.isArray(weightsQuery)) weightsServerList(weightsQuery as any);
+  }, [weightsQuery]);
 
   
 

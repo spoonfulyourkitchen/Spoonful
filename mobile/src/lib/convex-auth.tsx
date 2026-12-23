@@ -35,12 +35,13 @@ function subscribeTick(fn: () => void) {
 const getTick = () => tick;
 
 export function refreshAllQueries() {
-  bumpTick();
+  invalidateAllQueries();
 }
 
 export function clearQueryCacheAndRefresh() {
-  clearQueryCache();
-  bumpTick();
+  // Keep the data on screen while it is refetched, so the UI does not flash.
+  inFlight.clear();
+  invalidateAllQueries();
 }
 
 export function ConvexAuthProvider({ children }: { children: React.ReactNode }) {
@@ -121,61 +122,154 @@ function cacheKey(ref: any, args: any, uid: string | null): string {
   return `${key}|${argPart}|${uid ?? 'anon'}`;
 }
 
-const queryCache = new Map<string, any>();
+type CacheEntry = { data: any; at: number };
+const queryCache = new Map<string, CacheEntry>();
+const keyListeners = new Map<string, Set<() => void>>();
+
+type InFlight = { promise: Promise<void>; epoch: number; token: object };
+const inFlight = new Map<string, InFlight>();
+
+// Every mutation increases the epoch. A query result that started before the
+// mutation is dropped, so an old server answer can never overwrite a newer
+// local state.
+let mutationEpoch = 0;
+const QUERY_STALE_MS = 30_000;
+const queryStamps = new WeakMap<object, number>();
+
+// Time when the query layer last wrote this data object (server data).
+export function queryDataStamp(data: unknown): number {
+  return data && typeof data === 'object' ? queryStamps.get(data as object) ?? 0 : 0;
+}
+
+function notifyKey(key: string) {
+  const set = keyListeners.get(key);
+  if (set) set.forEach((fn) => fn());
+}
 
 function clearQueryCache() {
+  mutationEpoch += 1;
   queryCache.clear();
+  inFlight.clear();
+}
+
+// A mutation only makes queries of the same area stale (e.g. savedRecipes.save
+// -> savedRecipes.*). Other tabs keep their cached data and send no request.
+const NAMESPACE_ALIASES: Record<string, string[]> = {
+  recipes: ['recipes'],
+  savedRecipes: ['savedRecipes'],
+  collections: ['collections', 'savedRecipes'],
+  shoppingList: ['shoppingList'],
+  calorieEntries: ['calorieEntries'],
+  tracker: ['tracker'],
+  users: ['users'],
+  sharing: ['sharing'],
+  household: ['household', 'shoppingList'],
+  householdCooking: ['householdCooking'],
+  admin: ['admin'],
+  feedback: ['feedback'],
+};
+
+function invalidateAllQueries() {
+  mutationEpoch += 1;
+  for (const entry of queryCache.values()) entry.at = 0;
+  bumpTick();
+}
+
+function invalidateForMutation(mutationKey?: string) {
+  mutationEpoch += 1;
+  const ns = String(mutationKey ?? '').split('.')[0];
+  const targets = mutationKey ? NAMESPACE_ALIASES[ns] : undefined;
+  for (const [key, entry] of queryCache) {
+    if (!targets) {
+      entry.at = 0;
+      continue;
+    }
+    const refKey = key.slice(0, Math.max(0, key.indexOf('|')));
+    if (targets.some((t) => refKey === t || refKey.startsWith(t + '.'))) entry.at = 0;
+  }
+  bumpTick();
+}
+
+function loadQuery(key: string, ref: any, args: any, uid: string): Promise<void> {
+  const epoch = mutationEpoch;
+  const existing = inFlight.get(key);
+  // One request per key and epoch, shared by every component that asks for it.
+  if (existing && existing.epoch === epoch) return existing.promise;
+  const token = {};
+  const run = (async () => {
+    let attempt = 0;
+    try {
+      for (;;) {
+        try {
+          const result = await runOp(ref, 'query', uid, args);
+          if (mutationEpoch !== epoch) return;
+          if (result && typeof result === 'object') queryStamps.set(result, Date.now());
+          queryCache.set(key, { data: result, at: Date.now() });
+          notifyKey(key);
+          return;
+        } catch (e) {
+          console.warn('[spoonful] query failed', key, e instanceof Error ? e.message : e);
+          if (attempt >= 3) return;
+          attempt += 1;
+          await new Promise((r) => setTimeout(r, 4000 * attempt));
+          if (mutationEpoch !== epoch) return;
+        }
+      }
+    } finally {
+      const cur = inFlight.get(key);
+      if (cur && cur.token === token) inFlight.delete(key);
+    }
+  })();
+  inFlight.set(key, { promise: run, epoch, token });
+  return run;
 }
 
 export function useQuery(ref: any, args?: any): any {
   const { user } = useAuth();
   const uid = user?.id ?? null;
   const refreshTick = useSyncExternalStore(subscribeTick, getTick, getTick);
-  const inFlight = useRef(false);
-  const disposed = useRef(false);
   const key = cacheKey(ref, args, uid);
-  const [value, setValue] = useState<any>(() => (uid && ref ? queryCache.get(key) : undefined));
-  
-
+  const [value, setValue] = useState<any>(() => (uid && ref ? queryCache.get(key)?.data : undefined));
   const latest = useRef({ ref, args });
   latest.current = { ref, args };
 
   useEffect(() => {
-    disposed.current = false;
     if (!uid || !latest.current.ref) {
       setValue(undefined);
       return;
     }
-    
-    const cached = queryCache.get(key);
-    if (cached !== undefined) setValue(cached);
-    let retryTimer: any = null;
-    let attempt = 0;
-    const load = async () => {
-      if (inFlight.current || disposed.current) return;
-      inFlight.current = true;
-      try {
-        const result = await runOp(latest.current.ref, 'query', uid, latest.current.args);
-        queryCache.set(key, result);
-        if (!disposed.current) setValue(result);
-        attempt = 0;
-      } catch (e) {
-        console.warn('[spoonful] query failed', key, e instanceof Error ? e.message : e);
-        if (!disposed.current && attempt < 3) {
-          attempt += 1;
-          retryTimer = setTimeout(() => {
-            void load();
-          }, 4000 * attempt);
-        }
-      } finally {
-        inFlight.current = false;
+    let cancelled = false;
+    const sync = () => {
+      if (!cancelled) setValue(queryCache.get(key)?.data);
+    };
+    let listeners = keyListeners.get(key);
+    if (!listeners) {
+      listeners = new Set();
+      keyListeners.set(key, listeners);
+    }
+    listeners.add(sync);
+    sync();
+    // On mount / navigation: reuse fresh cache, else refresh in the background.
+    const entry = queryCache.get(key);
+    if (!entry || entry.at === 0 || Date.now() - entry.at >= QUERY_STALE_MS) {
+      void loadQuery(key, latest.current.ref, latest.current.args, uid);
+    }
+    return () => {
+      cancelled = true;
+      const set = keyListeners.get(key);
+      if (set) {
+        set.delete(sync);
+        if (!set.size) keyListeners.delete(key);
       }
     };
-    void load();
-    return () => {
-      disposed.current = true;
-      if (retryTimer) clearTimeout(retryTimer);
-    };
+  }, [key, uid]);
+
+  // On a mutation tick: only refetch entries that were marked stale (at = 0).
+  useEffect(() => {
+    if (!uid || !latest.current.ref) return;
+    const entry = queryCache.get(key);
+    if (entry && entry.at > 0) return;
+    void loadQuery(key, latest.current.ref, latest.current.args, uid);
   }, [key, uid, refreshTick]);
 
   return value;
@@ -188,7 +282,7 @@ export function useMutation(ref: any) {
       try {
         const uid = user?.id ?? (await requireUserId());
         const result = await runOp(ref, 'mutation', uid, args ?? {});
-        bumpTick();
+        invalidateForMutation(ref?.key);
         return result;
       } catch (e) {
         throw toError(e);
@@ -393,7 +487,7 @@ export function useAuthActions() {
 export const convexClient = {
   async mutation(ref: any, args?: any) {
     const result = await runOp(ref, 'mutation', null, args ?? {});
-    bumpTick();
+    invalidateForMutation(ref?.key);
     return result;
   },
   async query(ref: any, args?: any) {

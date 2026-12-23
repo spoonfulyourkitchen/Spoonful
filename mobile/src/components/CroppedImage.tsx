@@ -45,17 +45,21 @@ export function CroppedImage({
       };
     }
     getCrop(uri).then((c) => {
-      if (alive) setCropState(c);
+      if (!alive) return;
+      setCropState(c);
+      // The image size is only needed for a custom crop. Loading it for every
+      // image would download each picture twice.
+      if (!c || isCropDefault(c)) return;
+      try {
+        Image.getSize(
+          uri,
+          (w, h) => {
+            if (alive && w > 0 && h > 0) setImgSize({ w, h });
+          },
+          () => undefined,
+        );
+      } catch {}
     });
-    try {
-      Image.getSize(
-        uri,
-        (w, h) => {
-          if (alive && w > 0 && h > 0) setImgSize({ w, h });
-        },
-        () => undefined,
-      );
-    } catch {}
     return () => {
       alive = false;
     };
