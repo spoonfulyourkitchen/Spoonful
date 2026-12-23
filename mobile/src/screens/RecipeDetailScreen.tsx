@@ -246,15 +246,9 @@ export function RecipeDetailScreen({ route }: any) {
         await removeSaved({ ...(savedDoc?._id ? { id: savedDoc._id } : {}), recipeKey: key });
         clearJournalOp(op);
       } catch (e) {
+        // Never bring a removed favorite back: the journal keeps it hidden and
+        // replays the removal until the server confirms it.
         if (saveIntent.current !== false) return;
-        clearJournalOp(op);
-        saveIntent.current = null;
-        setSaveOptimistic(null);
-        if (savedDoc) {
-          applyCachedList<any>('saved', (prev) =>
-            prev.some((s) => s._id === savedDoc._id) ? prev : [savedDoc, ...prev],
-          );
-        }
         Alert.alert(t('s.xCouldNotUpdate'), e instanceof Error ? e.message : t('common.tryAgain'));
       }
       return;
@@ -385,12 +379,7 @@ export function RecipeDetailScreen({ route }: any) {
         await removeRecipe({ id: recipeId });
         clearJournalOp(op);
       } catch (e) {
-        clearJournalOp(op);
-        applyCachedList<any>('mine', (prev) =>
-          prev.some((r) => String(r?._id ?? r?.id ?? '') === String(recipeId))
-            ? prev
-            : [{ ...(recipe as any), _id: recipeId }, ...prev],
-        );
+        // Keep the recipe hidden and let the journal retry the deletion.
         Alert.alert(t('s.xCouldNotUpdate'), e instanceof Error ? e.message : t('common.tryAgain'));
       }
     })();

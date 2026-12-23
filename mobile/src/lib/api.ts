@@ -444,7 +444,10 @@ ops['savedRecipes.remove'] = {
   async mutation({ uid }, args: any) {
     // Delete by recipe key when given: a quick save/remove sequence may not
     // have the newest row id yet, and the key always identifies the favorite.
-    const { error } = await supabase.from('saved_recipes').delete().eq('id', args.id).eq('user_id', uid);
+    let query = supabase.from('saved_recipes').delete().eq('user_id', uid);
+    if (args?.recipeKey != null && String(args.recipeKey) !== '') query = query.eq('recipe_key', args.recipeKey);
+    else query = query.eq('id', args.id);
+    const { error } = await query;
     if (error) throw rowError(error);
     return null;
   },

@@ -19,6 +19,7 @@ import { tutorialAction, useTutorialTarget } from '../lib/tutorial';
 import { BARCODE_L10N, TRACKER_L10N, pick } from '../lib/l10n';
 import { addPendingOp, getConnNow } from '../lib/offline';
 import { useLocalPrefs } from '../lib/local-prefs';
+import { isTempCancelled, settleTempEntry } from '../lib/temp-entries';
 import {
   addWaterLocal,
   addWeightLocal,
@@ -36,7 +37,7 @@ import {
 
 const PROFILE_KEY = 'spoonful:nutrition-profile';
 
-export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any) => void; mode?: 'food' | 'water' | 'weight' } = {}) {
+export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any) => string | void; mode?: 'food' | 'water' | 'weight' } = {}) {
   const localPrefs = useLocalPrefs();
   const { t, lang } = useTranslation();
   const logManual = useMutation(api.calorieEntries.logManual);
@@ -285,7 +286,7 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
       carbs: scaled.carbs,
       fat: scaled.fat,
     };
-    onLocalLog?.(payload);
+    const tempId = onLocalLog?.(payload);
     setPending(null);
     setHits([]);
     setQuery('');
@@ -295,15 +296,16 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
       return;
     }
     try {
-      await logManual({
+      const created: any = await logManual({
         title: payload.title,
         calories: payload.calories,
         protein: payload.protein,
         carbs: payload.carbs,
         fat: payload.fat,
       });
+      await settleTempEntry('calorie', typeof tempId === 'string' ? tempId : null, created?._id ?? created?.id);
     } catch {
-      await addPendingOp('tracker.log', payload);
+      if (typeof tempId !== 'string' || !isTempCancelled(tempId)) await addPendingOp('tracker.log', payload);
     }
   };
 

@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SUPABASE_URL } from '../config';
 import { convexClient, queryDataStamp } from './convex-auth';
 import { api } from './api';
+import { applyJournalToRows } from './optimistic-journal';
 import { uploadPhotoToServer } from './photo';
 import { waterConfirmAdd, waterConfirmRemove } from './tracker-local';
 import { useTranslation } from './i18n';
@@ -434,6 +435,12 @@ export function applyCachedList<T>(key: string, updater: (prev: T[]) => T[]) {
   setCachedList<T>(key, updater((entry.value ?? []) as T[]));
 }
 
+function journalNs(listKey: string): string {
+  if (listKey === 'mine') return 'recipe';
+  if (listKey === 'tracker') return 'calorie';
+  return listKey;
+}
+
 export function useCachedList<T>(key: string, live: T[] | undefined) {
   const conn = useConnectivity();
   const pending = useSyncExternalStore(subscribePendingOps, pendingOpsCount, pendingOpsCount);
@@ -454,10 +461,12 @@ export function useCachedList<T>(key: string, live: T[] | undefined) {
     const entryNow = listEntry(key);
     const stamp = queryDataStamp(live);
     if (stamp && stamp < entryNow.localAt) return;
+    const ns = journalNs(key);
+    const visible = (applyJournalToRows<T>(ns, live) ?? live) as T[];
     const delay = pendingSettleDelay();
     if (!delay) {
       entryNow.localAt = 0;
-      setCachedList<T>(key, live);
+      setCachedList<T>(key, visible);
       return;
     }
     const timer = setTimeout(() => {
@@ -465,14 +474,18 @@ export function useCachedList<T>(key: string, live: T[] | undefined) {
       const currentStamp = queryDataStamp(live);
       if (currentStamp && currentStamp < current.localAt) return;
       current.localAt = 0;
-      setCachedList<T>(key, live);
+      setCachedList<T>(key, (applyJournalToRows<T>(ns, live) ?? live) as T[]);
     }, delay);
     return () => clearTimeout(timer);
   }, [key, live, conn, pending]);
 
   const apply = (updater: (prev: T[]) => T[]) => applyCachedList<T>(key, updater);
 
-  return { data: cached ?? live, offline: conn === 'offline', apply };
+  // Also filter the stored cache, so a delete that is still pending stays hidden
+  // directly after a reload, before the first server answer arrives.
+  const visibleCached = cached === undefined ? undefined : ((applyJournalToRows<T>(journalNs(key), cached) ?? cached) as T[]);
+
+  return { data: visibleCached ?? live, offline: conn === 'offline', apply };
 }
 
 export function useOfflineGuard() {

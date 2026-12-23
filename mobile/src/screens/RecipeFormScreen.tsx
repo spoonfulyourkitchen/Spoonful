@@ -15,6 +15,7 @@ import { notifyRecipeAdded } from '../lib/notifications';
 import { pickFromGallery, takePhoto, uploadPhotoToServer } from '../lib/photo';
 import { copyCrop, editPhotoCrop } from '../lib/photo-crop';
 import { addPendingOp, applyCachedList } from '../lib/offline';
+import { isTempCancelled, newTempId, settleTempEntry } from '../lib/temp-entries';
 import { useTranslation } from '../lib/i18n';
 import { tr2, localeFor } from '../lib/hardcoded-l10n';
 import { clearDraft, loadDraft, saveDraft } from '../lib/draft';
@@ -191,7 +192,7 @@ export function RecipeFormScreen({ route }: any) {
     };
     const editingId = savedId ?? editing?._id ?? editing?.id;
     const listKey = savedId ? 'saved' : 'mine';
-    const tempId = editingId ?? `tmp-${Date.now()}`;
+    const tempId = editingId ?? newTempId('tmp');
     const optimistic = { ...(editing ?? {}), ...payload, _id: tempId, id: tempId };
 
     // The list shows the new or edited recipe at once; the server runs afterwards.
@@ -216,13 +217,17 @@ export function RecipeFormScreen({ route }: any) {
           await updateRecipe({ id: editingId, ...payload });
         } else {
           const created: any = await createRecipe(payload as any);
-          savedRecipeId = created?._id ?? created?.id;
-          if (created) {
+          const createdId = created?._id ?? created?.id;
+          savedRecipeId = createdId;
+          // If the user deleted the optimistic recipe before the server
+          // answered, remove the created row again instead of letting it pop back.
+          const wasCancelled = await settleTempEntry('recipe', tempId, createdId);
+          if (created && !wasCancelled) {
             applyCachedList<any>('mine', (prev) =>
               prev.map((r) => (String(r?._id ?? r?.id ?? '') === String(tempId) ? { ...created } : r)),
             );
           }
-          void notifyRecipeAdded(title.trim());
+          if (!wasCancelled) void notifyRecipeAdded(title.trim());
         }
 
         if (pendingPhoto && savedRecipeId) {
@@ -246,6 +251,7 @@ export function RecipeFormScreen({ route }: any) {
             ? prev.map((r) => (String(r?._id ?? r?.id ?? '') === String(editingId) ? { ...(editing ?? {}) } : r))
             : prev.filter((r) => String(r?._id ?? r?.id ?? '') !== String(tempId)),
         );
+        if (!editingId && isTempCancelled(tempId)) return;
         Alert.alert(
           t('s.saveFailed'),
           e instanceof Error ? e.message : tr2('Bitte versuch es noch einmal.', 'Please try again.', lang),

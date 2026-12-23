@@ -586,7 +586,7 @@ export function HouseholdScreen() {
         await enqueueSerial(`hh:list:${list.id}`, () => removeHouseholdList(list.id));
         clearJournalOp(op);
       } catch (e) {
-        clearJournalOp(op);
+        // Keep the taken list hidden; the journal retries the move.
         throw e;
       }
     });

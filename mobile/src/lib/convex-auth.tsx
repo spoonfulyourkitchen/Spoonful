@@ -3,6 +3,7 @@ import { Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, requireUserId, toError, type Session, type User } from './supabase';
 import { api, runOp, isRef, type FnRef } from './api';
+import { enqueueSerial } from './serial-queue';
 import { AUTH_REDIRECT_URL, RESET_REDIRECT_URL, initAuthLinkHandling } from './auth-link';
 import { exitLocalTest, isLocalTestActive } from './local-test';
 
@@ -338,17 +339,34 @@ export function useQuery(ref: any, args?: any): any {
   return value;
 }
 
+// Mutations on the same entry run one after another in tap order (two quick
+// taps on one toggle, or toggle + delete). Mutations on different entries run
+// in parallel. The pending counter starts at call time, so the query refetch
+// waits for every queued mutation of the area.
+function mutationQueueKey(key?: string, args?: any): string {
+  const ns = String(key ?? '').split('.')[0] || '*';
+  if (args && typeof args === 'object') {
+    if (args.recipeKey != null && String(args.recipeKey) !== '') return `${ns}:r:${args.recipeKey}`;
+    if (args.id != null) return `${ns}:id:${args.id}`;
+  }
+  return `${ns}:_`;
+}
+
 export function useMutation(ref: any) {
   const { user } = useAuth();
   return useCallback(
     async (args?: any) => {
       const key = ref?.key;
+      const queueKey = mutationQueueKey(key, args);
       beginMutation(key);
       let ok = false;
       try {
         const uid = user?.id ?? (await requireUserId());
-        const result = await runOp(ref, 'mutation', uid, args ?? {});
-        ok = true;
+        const result = await enqueueSerial(queueKey, async () => {
+          const res = await runOp(ref, 'mutation', uid, args ?? {});
+          ok = true;
+          return res;
+        });
         return result;
       } catch (e) {
         throw toError(e);
@@ -555,11 +573,15 @@ export function useAuthActions() {
 export const convexClient = {
   async mutation(ref: any, args?: any) {
     const key = ref?.key;
+    const queueKey = mutationQueueKey(key, args);
     beginMutation(key);
     let ok = false;
     try {
-      const result = await runOp(ref, 'mutation', null, args ?? {});
-      ok = true;
+      const result = await enqueueSerial(queueKey, async () => {
+        const res = await runOp(ref, 'mutation', null, args ?? {});
+        ok = true;
+        return res;
+      });
       return result;
     } finally {
       endMutation(key, ok);

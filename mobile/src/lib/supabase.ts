@@ -3,7 +3,30 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config';
 
+// Mutations (delete, patch, insert) stay alive when the page reloads or closes
+// in the middle of the request. Without this, a reload right after a delete can
+// cancel the request and the deleted item comes back on the next load.
+const nativeFetch = typeof globalThis !== 'undefined' ? (globalThis as any).fetch : undefined;
+function keepaliveFetch(input: any, init?: any) {
+  let next = init;
+  try {
+    if (nativeFetch && init && typeof init === 'object') {
+      const method = String(init.method ?? 'GET').toUpperCase();
+      const body = init.body;
+      const smallBody = body == null || (typeof body === 'string' && body.length < 60000);
+      if ((method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE') && smallBody) {
+        next = { ...init, keepalive: true };
+      }
+    }
+  } catch {
+    next = init;
+  }
+  if (!nativeFetch) return fetch(input, next);
+  return nativeFetch.call(globalThis, input, next);
+}
+
 export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  global: { fetch: keepaliveFetch as any },
   auth: {
     storage: AsyncStorage,
     autoRefreshToken: true,
