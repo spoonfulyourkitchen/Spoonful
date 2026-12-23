@@ -1,0 +1,26 @@
+# Static Next.js export on Apache / InfinityFree
+#
+# The export in "out" already contains one folder per route with an
+# index.html (trailingSlash: true in next.config.ts), so Apache can serve
+# every page without extra rewrite rules.
+
+DirectoryIndex index.html
+
+# Next.js writes its own 404 page as out/404.html - use it instead of the
+# generic host error page.
+ErrorDocument 404 /404.html
+
+# Long cache for the hashed Next.js assets, short cache for the HTML files.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(js|css|woff2|png|jpg|jpeg|svg)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+  <FilesMatch "\.html$">
+    Header set Cache-Control "public, max-age=0, must-revalidate"
+  </FilesMatch>
+</IfModule>
+
+# Serve the Android package with the correct MIME type.
+<IfModule mod_mime.c>
+  AddType application/vnd.android.package-archive .apk
+</IfModule>

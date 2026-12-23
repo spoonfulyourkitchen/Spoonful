@@ -1,0 +1,43 @@
+# Spoonful — A Calmer Kitchen
+# Full app description for AI assistants: https://spoonful-app.vercel.app/llms.txt
+
+User-agent: *
+Allow: /
+
+# Search engines
+User-agent: Googlebot
+Allow: /
+User-agent: Bingbot
+Allow: /
+User-agent: DuckDuckBot
+Allow: /
+
+# AI crawlers / assistants (DeepSeek, Gemini, ChatGPT, Claude, Perplexity, ...)
+User-agent: GPTBot
+Allow: /
+User-agent: OAI-SearchBot
+Allow: /
+User-agent: ChatGPT-User
+Allow: /
+User-agent: Google-Extended
+Allow: /
+User-agent: Gemini
+Allow: /
+User-agent: Bytespider
+Allow: /
+User-agent: ClaudeBot
+Allow: /
+User-agent: Claude-Web
+Allow: /
+User-agent: anthropic-ai
+Allow: /
+User-agent: PerplexityBot
+Allow: /
+User-agent: Applebot-Extended
+Allow: /
+User-agent: CCBot
+Allow: /
+User-agent: cohere-ai
+Allow: /
+
+Sitemap: https://spoonful-app.vercel.app/sitemap.xml

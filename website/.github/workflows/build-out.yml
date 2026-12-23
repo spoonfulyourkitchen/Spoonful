@@ -1,0 +1,61 @@
+name: Build and Deploy out folder
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '.github/workflows/build-out.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Verify out folder
+        run: |
+          ls -la out/
+          test -f out/sitemap.xml
+          test -f out/index.html
+
+      - name: Commit and push out folder
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          
+          # Force add out folder (it's in .gitignore)
+          git add -f out/
+          
+          # Check if there are changes to commit
+          if git diff --cached --quiet; then
+            echo "No changes in out folder"
+          else
+            git commit -m "chore: rebuild out folder [skip ci]"
+            git push origin main
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

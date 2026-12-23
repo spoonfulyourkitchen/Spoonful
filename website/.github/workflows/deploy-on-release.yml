@@ -1,0 +1,31 @@
+name: Deploy on release
+
+# Optional. Vercel deploys on every push anyway - this workflow adds a deploy
+# when a GitHub release is published, so the version label follows
+# https://github.com/spoonfulyourkitchen/Spoonful-Website/releases/latest
+# without waiting for the next commit.
+#
+# Setup: Vercel -> Project -> Settings -> Git -> Deploy Hooks, then store that
+# URL as the repository secret VERCEL_DEPLOY_HOOK
+# (Settings -> Secrets and variables -> Actions). Without the secret the job
+# does nothing.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  trigger-vercel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Vercel deploy hook
+        env:
+          DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "VERCEL_DEPLOY_HOOK is not configured - nothing to do."
+            exit 0
+          fi
+          curl --fail --silent --show-error -X POST "$DEPLOY_HOOK"
+          echo "Vercel deployment triggered."

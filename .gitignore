@@ -60,8 +60,6 @@ tools/recipe-bot/status.json
 tools/recipe-bot/out/
 tools/recipe-bot/logs/
 
-# Website (eigenes Repository, siehe website/.git)
-website/
 
 # Interne Anleitungen und Zugangsdaten (nicht im Repo)
 INSTRUCTIONS/

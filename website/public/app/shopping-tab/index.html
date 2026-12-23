@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5" />
+    <meta name="theme-color" content="#f7f3eb" />
+    <meta name="description" content="Spoonful keeps recipes, nutrition, shopping and household lists in one place." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Spoonful" />
+    <meta property="og:title" content="Spoonful" />
+    <meta property="og:description" content="Recipes, nutrition, shopping and household lists in one place." />
+    <meta property="og:image" content="/app/icon-512.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Spoonful" />
+    <meta name="twitter:description" content="Recipes, nutrition, shopping and household lists in one place." />
+    <meta name="twitter:image" content="/app/icon-512.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/app/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/app/favicon-16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/app/apple-touch-icon.png" />
+    <link rel="manifest" href="/app/manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-title" content="Spoonful" />
+    <meta name="application-name" content="Spoonful" />
+    <title>Spoonful</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        min-height: 100vh;
+        min-height: 100svh;
+        margin: 0;
+        padding: 0;
+        background: #f8f5f0;
+      }
+      body {
+        overscroll-behavior: none;
+        -webkit-tap-highlight-color: transparent;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+      #root {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        height: 100svh;
+        min-height: 0;
+        overflow-x: clip;
+      }
+      #root > div {
+        flex: 1;
+        min-height: 0;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      *:focus:not(:focus-visible) {
+        outline: none;
+      }
+      html {
+        color-scheme: light;
+      }
+      input,
+      textarea,
+      select {
+        -webkit-appearance: none;
+        appearance: none;
+        color-scheme: inherit;
+      }
+      input,
+      textarea {
+        font: inherit;
+        /* Browsers give inputs a white UA background and textareas a visible
+           inset border. The app paints its own themed wrapper, so the field
+           itself must stay transparent in every theme. */
+        background-color: transparent;
+        border: 0;
+      }
+      textarea {
+        resize: none;
+      }
+      /* Chrome paints autofilled fields white no matter the theme; delaying the
+         transition keeps our own colour and keeps the text readable. */
+      input:-webkit-autofill,
+      input:-webkit-autofill:hover,
+      input:-webkit-autofill:focus,
+      textarea:-webkit-autofill,
+      textarea:-webkit-autofill:focus,
+      select:-webkit-autofill {
+        -webkit-text-fill-color: currentColor;
+        caret-color: currentColor;
+        transition: background-color 999999s ease-in-out 0s;
+      }
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(0, 0, 0, 0.18);
+        border-radius: 8px;
+      }
+    </style>
+    <script type="module" crossorigin src="/app/assets/index-Cb64bzlR.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
