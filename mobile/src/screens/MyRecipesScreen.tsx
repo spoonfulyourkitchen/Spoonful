@@ -8,13 +8,16 @@ import { api } from '../lib/api';
 import { colors } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
+import { tabScrollHandler } from '../navigation/tab-scroll';
 import { AppButton, Chip, EmptyState, GlassCard, PageHeader, SearchField } from '../components/ui';
 import { RecipeImage } from '../components/RecipeImage';
 import { CollectionModal } from '../components/CollectionModal';
 import { asRecipeFromDoc, formatCuisine } from '../lib/recipe';
 import { useCachedList, addPendingOp, getConnNow } from '../lib/offline';
+import { cancelTempEntry } from '../lib/temp-entries';
+import { clearJournalOp, setJournalOp } from '../lib/optimistic-journal';
 import { useTranslation } from '../lib/i18n';
-import { tr2, localeFor } from '../lib/hardcoded-l10n';
+import { tr2 } from '../lib/hardcoded-l10n';
 import { useTranslatedTexts } from '../lib/recipe-translation-cache';
 
 type KitchenItem = { kind: 'mine' | 'saved'; doc: any };
@@ -27,7 +30,6 @@ export function MyRecipesScreen() {
   const collections = useQuery(api.collections.list);
   const removeRecipe = useMutation(api.recipes.remove);
   const removeSaved = useMutation(api.savedRecipes.remove);
-  const createRecipe = useMutation(api.recipes.create);
   const { t, lang } = useTranslation();
 
   const [search, setSearch] = useState('');
@@ -90,6 +92,13 @@ export function MyRecipesScreen() {
         style: 'destructive',
         onPress: () => {
           applyMine((prev: any[]) => prev.filter((r: any) => r._id !== recipe._id));
+          // A recipe that is still being created has no server id yet. Mark it
+          // cancelled so the finished create request removes the new row again.
+          if (String(recipe._id).startsWith('tmp-')) {
+            cancelTempEntry(recipe._id);
+            return;
+          }
+          const op = setJournalOp({ ns: 'recipe', key: `recipe:id:${recipe._id}`, kind: 'recipe-remove', id: String(recipe._id) });
           void (async () => {
             if (getConnNow() === 'offline') {
               await addPendingOp('recipe.remove', { id: recipe._id });
@@ -97,6 +106,7 @@ export function MyRecipesScreen() {
             }
             try {
               await removeRecipe({ id: recipe._id });
+              clearJournalOp(op);
             } catch {
               await addPendingOp('recipe.remove', { id: recipe._id });
             }
@@ -107,16 +117,26 @@ export function MyRecipesScreen() {
   };
 
   const removeSavedRecipe = (doc: any) => {
-    applySaved((prev: any[]) => prev.filter((r: any) => r._id !== doc._id));
+    const recipeKey = doc?.recipeKey;
+    const keyId = String(doc?._id ?? recipeKey ?? '');
+    applySaved((prev: any[]) => prev.filter((r: any) => r._id !== doc._id && (!recipeKey || r.recipeKey !== recipeKey)));
+    const op = setJournalOp({
+      ns: 'saved',
+      key: `saved:r:${recipeKey || keyId}`,
+      kind: 'saved-remove',
+      ...(keyId ? { id: keyId } : {}),
+      ...(recipeKey ? { recipeKey: String(recipeKey) } : {}),
+    });
     void (async () => {
       if (getConnNow() === 'offline') {
-        await addPendingOp('saved.remove', { id: doc._id });
+        await addPendingOp('saved.remove', { id: doc._id, recipeKey });
         return;
       }
       try {
-        await removeSaved({ id: doc._id });
+        await removeSaved({ id: doc._id, recipeKey });
+        clearJournalOp(op);
       } catch {
-        await addPendingOp('saved.remove', { id: doc._id });
+        await addPendingOp('saved.remove', { id: doc._id, recipeKey });
       }
     })();
   };
@@ -191,7 +211,7 @@ export function MyRecipesScreen() {
           />
         </ScrollView>
       ) : (
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, gap: 12, paddingBottom: 28 }}>
+        <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, gap: 12, paddingBottom: 28 }} onScroll={tabScrollHandler} scrollEventThrottle={16}>
           {filtered.map((item) => (
             <KitchenCard
               key={`${item.kind}-${item.doc._id}`}
@@ -261,7 +281,7 @@ function KitchenCard({
   confirmDelete: (d: any) => void;
   removeSavedRecipe: (d: any) => void;
 }) {
-  const { t, lang } = useTranslation();
+  const { t } = useTranslation();
   const doc = item.doc;
   const total = (doc.prepTime ?? 0) + (doc.cookTime ?? 0);
   return (

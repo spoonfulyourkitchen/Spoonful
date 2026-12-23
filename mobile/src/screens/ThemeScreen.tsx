@@ -1,10 +1,11 @@
 import { useTranslation } from '../lib/i18n';
 import { themeText, themeUi } from '../lib/i18n-theme';
-import React from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Animated, Easing, Pressable, ScrollView, Text, View } from 'react-native';
 import { Check, Moon, Sun } from 'lucide-react-native';
 import { applyTheme, getThemeId, themes } from '../theme';
-import { colors, fonts } from '../theme';
+import { colors, fonts, nestedRadius } from '../theme';
+import { easeOutSoft } from '../components/motion';
 import { Page } from '../navigation/Shell';
 import { GlassCard, PageHeader } from '../components/ui';
 import { useSyncExternalStore } from 'react';
@@ -40,7 +41,13 @@ export function ThemeScreen() {
         {themes.map((theme) => {
           const active = selected === theme.id;
           return (
-            <Pressable key={theme.id} onPress={() => applyTheme(theme.id)} style={({ pressed }) => [{ opacity: pressed ? 0.9 : 1 }]}>
+            <ThemeRow
+              key={theme.id}
+              active={active}
+              accent={theme.accent}
+              accentText={theme.accentText}
+              onPress={() => applyTheme(theme.id)}
+            >
               <GlassCard
                 pad={14}
                 radius={20}
@@ -62,20 +69,60 @@ export function ThemeScreen() {
                   ) : null}
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 10 }}>
-                  <View>
-                    <Text style={{ fontSize: 16, fontWeight: '700', color: theme.textPrimary, fontFamily: fonts.display }}>{themeText(lang, theme.id, 'name', theme.name)}</Text>
-                    <Text style={{ fontSize: 12, color: theme.textSecondary, marginTop: 2 }}>{themeText(lang, theme.id, 'tag', theme.tagline)}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '700', color: theme.textPrimary, fontFamily: fonts.display }}>{themeText(lang, theme.id, 'name', theme.name)}</Text>
+                    <Text numberOfLines={1} style={{ fontSize: 12, color: theme.textSecondary, marginTop: 2 }}>{themeText(lang, theme.id, 'tag', theme.tagline)}</Text>
                   </View>
-                  <View style={{ flex: 1 }} />
-                  <View style={{ height: 34, flex: 0.7, borderRadius: 9, backgroundColor: theme.cardBg, borderWidth: 1, borderColor: theme.cardBorder }} />
-                  <View style={{ width: 30, height: 34, borderRadius: 9, backgroundColor: theme.accent }} />
+                  <View style={{ height: 34, flex: 0.7, borderRadius: nestedRadius(20, 12), backgroundColor: theme.cardBg, borderWidth: 1, borderColor: theme.cardBorder }} />
+                  <View style={{ width: 30, height: 34, borderRadius: nestedRadius(20, 12), backgroundColor: theme.accent }} />
                 </View>
               </GlassCard>
-            </Pressable>
+            </ThemeRow>
           );
         })}
       </ScrollView>
     </Page>
+  );
+}
+
+function ThemeRow({
+  children,
+  active,
+  onPress,
+}: {
+  children: React.ReactNode;
+  active: boolean;
+  accent: string;
+  accentText: string;
+  onPress: () => void;
+}) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const check = useRef(new Animated.Value(active ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.spring(check, {
+      toValue: active ? 1 : 0,
+      damping: 11,
+      stiffness: 280,
+      mass: 0.55,
+      useNativeDriver: true,
+    }).start();
+  }, [active, check]);
+  return (
+    <Animated.View style={{ transform: [{ scale }] }}>
+      <Pressable
+        onPress={onPress}
+        onPressIn={() => {
+          Animated.spring(scale, { toValue: 0.975, damping: 14, stiffness: 360, mass: 0.5, useNativeDriver: true }).start();
+        }}
+        onPressOut={() => {
+          Animated.spring(scale, { toValue: 1, damping: 8, stiffness: 300, mass: 0.55, useNativeDriver: true }).start();
+        }}
+      >
+        <Animated.View style={{ opacity: 1, transform: [{ translateY: check.interpolate({ inputRange: [0, 1], outputRange: [0, 0] }) }] }}>
+          {children}
+        </Animated.View>
+      </Pressable>
+    </Animated.View>
   );
 }
 

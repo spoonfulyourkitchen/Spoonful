@@ -20,6 +20,7 @@ import { api } from '../lib/api';
 import { colors, readableText, subscribeTheme } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
+import { tabScrollHandler } from '../navigation/tab-scroll';
 import { AppButton, Chip, GlassCard, PageHeader, TextField } from '../components/ui';
 import { RecipeImage } from '../components/RecipeImage';
 import { CollectionModal } from '../components/CollectionModal';
@@ -458,7 +459,7 @@ export function AssistantScreen() {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 28 }} keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 28 }} keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled onScroll={tabScrollHandler} scrollEventThrottle={16}>
         <PageHeader eyebrow="Spoonful · AI Chef" title={t('assistant.title')} />
 
         

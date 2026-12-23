@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   FlatList,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -12,16 +14,19 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Alert } from '../lib/alert';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Check, Clock3, Filter, Flag, Search, Shuffle, SlidersHorizontal, X } from 'lucide-react-native';
+import { Check, ChevronDown, Clock3, Filter, Flag, Flame, Leaf, Search, Shuffle, SlidersHorizontal, Sunrise, X } from 'lucide-react-native';
 import { useQuery } from '../lib/convex-auth';
 import { api, runOp } from '../lib/api';
-import { colors, fonts } from '../theme';
+import { colors, fonts, mutedOn, nestedRadius, readableText, rgbaHelper } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
-import { Chip, EmptyState, GlassCard, PageHeader, SearchField } from '../components/ui';
+import { Chip, EmptyState, GlassCard, MenuOrb, PageHeader, SearchField } from '../components/ui';
+import { CountUp } from '../components/motion';
+import { tabScrollHandler } from '../navigation/tab-scroll';
 import { TutorialTarget } from '../components/TutorialTarget';
 import { tutorialAction, useTutorialTarget } from '../lib/tutorial';
 import { RecipeImage } from '../components/RecipeImage';
@@ -40,6 +45,7 @@ import { OfflineTv } from '../components/OfflineTv';
 import { useConnectivity, retryConnectivity } from '../lib/offline';
 import { useCachedList } from '../lib/offline';
 import { useTranslation, translate } from '../lib/i18n';
+import { tr2 } from '../lib/hardcoded-l10n';
 import { useAdminQuickReport } from '../lib/app-prefs';
 import { useLocalPrefs } from '../lib/local-prefs';
 import { difficultyForSkill, skillLevel } from '../lib/skill';
@@ -108,6 +114,9 @@ export function LibraryScreen() {
   const filterTarget = useTutorialTarget('tut-library-filter', { onPress: () => setFiltersOpen(true) });
   const applyTarget = useTutorialTarget('tut-library-apply', { onPress: () => setFiltersOpen(false) });
   const [sort, setSort] = useState<'title' | 'quick' | 'calories' | 'newest' | 'match'>('title');
+  const insets = useSafeAreaInsets();
+  const [compact, setCompact] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
   const [seasonal, setSeasonal] = useState(false);
   const [pantryOpen, setPantryOpen] = useState(false);
   const [pantryInput, setPantryInput] = useState('');
@@ -540,9 +549,125 @@ export function LibraryScreen() {
     );
   }
 
+  const PRESET_KEYS = ['quick', 'easy', 'light', 'breakfast'] as const;
+  const activePreset =
+    timeRange === 'under15' ? 'quick'
+      : difficulty === 'easy' ? 'easy'
+        : calories === '0-400' ? 'light'
+          : mealType === 'breakfast' ? 'breakfast'
+            : null;
+  const activePresetIndex = activePreset ? PRESET_KEYS.indexOf(activePreset) : -1;
+  const clearPresetFilters = () => {
+    setTimeRange('all'); setDifficulty('all'); setCalories('all'); setMealType('all');
+  };
+  const applyPresetIndex = (index: number, toggle = true) => {
+    const key = PRESET_KEYS[((index % PRESET_KEYS.length) + PRESET_KEYS.length) % PRESET_KEYS.length];
+    const same = activePreset === key;
+    clearPresetFilters();
+    if (same && toggle) return;
+    if (key === 'quick') setTimeRange('under15');
+    else if (key === 'easy') setDifficulty('easy');
+    else if (key === 'light') setCalories('0-400');
+    else if (key === 'breakfast') setMealType('breakfast');
+  };
+  const swipePreset = (dir: number) => {
+    const base = activePreset ? activePresetIndex : dir > 0 ? -1 : 0;
+    applyPresetIndex(base + dir, false);
+  };
+  const countText = (n: number) => `${loadedOnce || total > 0 ? n : 0} ${tn('library.recipes', n)}`;
+  const heroFg = readableText(colors.darkButton);
+  const presetCards = [
+    { key: 'quick', label: tr2('Schnell', 'Quick', lang), Icon: Clock3 },
+    { key: 'easy', label: t('recipe.easy'), Icon: Leaf },
+    { key: 'light', label: tr2('Leicht', 'Light', lang), Icon: Flame },
+    { key: 'breakfast', label: t('library.breakfast'), Icon: Sunrise },
+  ].map((p, i) => ({ ...p, active: activePresetIndex === i }));
+
   const listHeader = (
     <>
-      <PageHeader eyebrow={t('library.explore')} title={t('library.title')} subtitle={`${loadedOnce || total > 0 ? total : '…'} ${tn('library.recipes', Number(total) || 0)}`} />
+      {compact ? (
+        <View
+          style={{
+            marginHorizontal: -18,
+            marginBottom: 12,
+            backgroundColor: colors.darkButton,
+            paddingTop: insets.top + 8,
+            paddingBottom: 10,
+            paddingHorizontal: 16,
+            borderBottomLeftRadius: 28,
+            borderBottomRightRadius: 28,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+          }}
+        >
+          <Pressable onPress={() => setCompact(false)} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+            <ChevronDown size={18} color={heroFg} strokeWidth={2.4} />
+            <Text numberOfLines={1} style={{ fontFamily: fonts.display, fontSize: 18, fontWeight: '800', color: heroFg }}>{t('library.title')}</Text>
+            <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '700', color: mutedOn(colors.darkButton, heroFg, 0.78), fontVariant: ['tabular-nums'] }}>
+              · {countText(total)}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setFiltersOpen(true)}
+            hitSlop={8}
+            style={({ pressed }) => [{ width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: rgbaHelper(heroFg, 0.14), opacity: pressed ? 0.75 : 1 }]}
+          >
+            <SlidersHorizontal size={17} color={heroFg} strokeWidth={2.2} />
+          </Pressable>
+          <MenuOrb tone="dark" />
+        </View>
+      ) : (
+        <PageHeader
+          eyebrow={t('library.explore')}
+          title={t('library.title')}
+          style={{ marginBottom: 14 }}
+          subtitleNode={
+            <CountUp
+              value={loadedOnce || total > 0 ? Number(total) || 0 : 0}
+              format={countText}
+              style={{ fontSize: 13.5, lineHeight: 20, color: mutedOn(colors.darkButton, heroFg, 0.78), fontVariant: ['tabular-nums'] }}
+            />
+          }
+        >
+          <FilterDeck
+            presets={presetCards}
+            activeIndex={activePresetIndex}
+            fg={heroFg}
+            accentBg={colors.darkButton}
+            onPick={(i) => applyPresetIndex(i, true)}
+            onSwipe={swipePreset}
+            onPullDown={() => { setQuickOpen(false); setFiltersOpen(true); }}
+            onCollapse={() => { setQuickOpen(false); setCompact(true); }}
+            onHold={() => setQuickOpen((v) => !v)}
+          />
+          {quickOpen ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              <Pressable
+                onPress={() => { setQuickOpen(false); void surpriseMe(); }}
+                style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, backgroundColor: rgbaHelper(heroFg, 0.18), paddingHorizontal: 12, paddingVertical: 8, opacity: pressed ? 0.75 : 1 }]}
+              >
+                <Shuffle size={14} color={heroFg} strokeWidth={2.3} />
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: heroFg }}>{t('s.xSurpriseMe')}</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => { setQuickOpen(false); setFiltersOpen(true); }}
+                style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, backgroundColor: rgbaHelper(heroFg, 0.18), paddingHorizontal: 12, paddingVertical: 8, opacity: pressed ? 0.75 : 1 }]}
+              >
+                <SlidersHorizontal size={14} color={heroFg} strokeWidth={2.3} />
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: heroFg }}>{t('library.filters')}</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => { setQuickOpen(false); setCompact(false); }}
+                style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, backgroundColor: rgbaHelper(heroFg, 0.18), paddingHorizontal: 12, paddingVertical: 8, opacity: pressed ? 0.75 : 1 }]}
+              >
+                <X size={14} color={heroFg} strokeWidth={2.4} />
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: heroFg }}>{t('common.close')}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </PageHeader>
+      )}
 
       {reportNote ? (
         <View style={{ marginTop: 10, borderRadius: 12, backgroundColor: colors.accentSoft, paddingHorizontal: 12, paddingVertical: 9 }}>
@@ -709,6 +834,8 @@ export function LibraryScreen() {
         contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 28, gap: 12 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        onScroll={tabScrollHandler}
+        scrollEventThrottle={16}
         initialNumToRender={6}
         maxToRenderPerBatch={8}
         updateCellsBatchingPeriod={50}
@@ -1029,6 +1156,146 @@ export function LibraryScreen() {
       </Modal>
 
     </Page>
+  );
+}
+
+function FilterDeck({
+  presets,
+  activeIndex,
+  fg,
+  accentBg,
+  onPick,
+  onSwipe,
+  onPullDown,
+  onCollapse,
+  onHold,
+}: {
+  presets: { key: string; label: string; Icon: any; active: boolean }[];
+  activeIndex: number;
+  fg: string;
+  accentBg: string;
+  onPick: (index: number) => void;
+  onSwipe: (dir: number) => void;
+  onPullDown: () => void;
+  onCollapse: () => void;
+  onHold: () => void;
+}) {
+  const [width, setWidth] = useState(0);
+  const slide = useRef(new Animated.Value(0)).current;
+  const holdTimer = useRef<any>(null);
+  const moved = useRef(false);
+  const startX = useRef(0);
+  const cb = useRef({ onPick, onSwipe, onPullDown, onCollapse, onHold });
+  cb.current = { onPick, onSwipe, onPullDown, onCollapse, onHold };
+
+  useEffect(() => {
+    if (!width) return;
+    Animated.spring(slide, {
+      toValue: Math.max(0, activeIndex) * (width / Math.max(1, presets.length)),
+      damping: 17,
+      stiffness: 210,
+      mass: 0.7,
+      useNativeDriver: true,
+    }).start();
+  }, [activeIndex, width, presets.length, slide]);
+
+  useEffect(() => () => { if (holdTimer.current) clearTimeout(holdTimer.current); }, []);
+
+  // One responder for the whole deck: tap picks a card, holding opens the
+  // quick actions, swiping changes the card, pulling down/up opens the
+  // filters or folds the header.
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (evt) => {
+        moved.current = false;
+        startX.current = evt.nativeEvent.locationX ?? 0;
+        if (holdTimer.current) clearTimeout(holdTimer.current);
+        holdTimer.current = setTimeout(() => {
+          if (!moved.current) {
+            moved.current = true;
+            cb.current.onHold();
+          }
+        }, 520);
+      },
+      onPanResponderMove: (_e, g) => {
+        if (Math.abs(g.dx) > 8 || Math.abs(g.dy) > 8) {
+          moved.current = true;
+          if (holdTimer.current) clearTimeout(holdTimer.current);
+        }
+      },
+      onPanResponderRelease: (_e, g) => {
+        if (holdTimer.current) clearTimeout(holdTimer.current);
+        if (moved.current) {
+          if (Math.abs(g.dy) > Math.abs(g.dx)) {
+            if (g.dy > 34) cb.current.onPullDown();
+            else if (g.dy < -26) cb.current.onCollapse();
+          } else if (g.dx < -34) cb.current.onSwipe(1);
+          else if (g.dx > 34) cb.current.onSwipe(-1);
+        } else if (width > 0) {
+          const idx = Math.max(0, Math.min(presets.length - 1, Math.floor((startX.current / width) * presets.length)));
+          cb.current.onPick(idx);
+        }
+      },
+      onPanResponderTerminate: () => {
+        if (holdTimer.current) clearTimeout(holdTimer.current);
+      },
+    }),
+  ).current;
+
+  const cellW = width / Math.max(1, presets.length);
+  const inactive = mutedOn(accentBg, fg, 0.8);
+
+  return (
+    <View
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      {...pan.panHandlers}
+      style={{
+        height: 54,
+        borderRadius: 20,
+        backgroundColor: rgbaHelper(fg, 0.14),
+        padding: 4,
+        flexDirection: 'row',
+        alignItems: 'center',
+        userSelect: 'none',
+      } as any}
+    >
+      {width > 0 && activeIndex >= 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 4,
+            bottom: 4,
+            left: 0,
+            width: cellW,
+            borderRadius: nestedRadius(20, 4),
+            backgroundColor: fg,
+            shadowColor: '#000',
+            shadowOpacity: 0.18,
+            shadowRadius: 8,
+            shadowOffset: { width: 0, height: 3 },
+            transform: [{ translateX: slide }],
+          }}
+        />
+      ) : null}
+      {presets.map((p, i) => {
+        const on = activeIndex === i;
+        return (
+          <View
+            key={p.key}
+            pointerEvents="none"
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, height: '100%' }}
+          >
+            <p.Icon size={13} color={on ? accentBg : inactive} strokeWidth={2.4} />
+            <Text numberOfLines={1} selectable={false} style={{ fontSize: 11.5, fontWeight: on ? '800' : '700', color: on ? accentBg : inactive }}>
+              {p.label}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
   );
 }
 

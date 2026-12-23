@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  Easing,
   Modal,
   Pressable,
   ScrollView,
@@ -13,9 +14,10 @@ import { Alert } from '../lib/alert';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  ArrowLeft, ArrowUp, Bookmark, Check, Clock3, Flame, Share2,
+  ArrowLeft, ArrowUp, Heart, Clock3, Flame, Share2,
   ShoppingCart, Trash2, Pencil, Zap,
 } from 'lucide-react-native';
+import { easeOutSoft } from '../components/motion';
 import { useAction, useMutation, useQuery } from '../lib/convex-auth';
 import { api, SHARE_RETRY_WAIT_MS } from '../lib/api';
 import { readIntroAnswers } from '../lib/intro-answers';
@@ -29,6 +31,8 @@ import { CollectionModal } from '../components/CollectionModal';
 import { useTranslation } from '../lib/i18n';
 import { tr2 } from '../lib/hardcoded-l10n';
 import { addPendingOp, applyCachedList, getConnNow } from '../lib/offline';
+import { cancelTempEntry, newTempId, settleTempEntry } from '../lib/temp-entries';
+import { applyJournalToRows, clearJournalOp, setJournalOp } from '../lib/optimistic-journal';
 import { LibraryRecipe, difficultyLabel, formatCuisine, recipeLines, totalMinutes } from '../lib/recipe';
 import { getRecipeTranslation, rememberRecipeTranslation } from '../lib/recipe-translation-cache';
 import { getRememberedRecipe, rememberRecipe } from '../lib/recipe-store';
@@ -50,7 +54,8 @@ export function RecipeDetailScreen({ route }: any) {
   const scrollRef = useRef<any>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
-  const savedList = useQuery(api.savedRecipes.list);
+  const savedListRaw = useQuery(api.savedRecipes.list);
+  const savedList = applyJournalToRows('saved', savedListRaw as any[] | undefined) as any[] | undefined;
   const collections = useQuery(api.collections.list) as any[] | undefined;
   const myShares = useQuery((api.sharing as any).myShares) as any[] | undefined;
   const saveRecipe = useMutation(api.savedRecipes.save);
@@ -131,21 +136,35 @@ export function RecipeDetailScreen({ route }: any) {
   const savedOnServer = savedList === undefined ? null : !!(savedList as any[]).find((s: any) => s.recipeKey === recipeKey);
   const [saveOptimistic, setSaveOptimistic] = useState<boolean | null>(null);
   const [collectionPickerOpen, setCollectionPickerOpen] = useState(false);
-  useEffect(() => {
-    // Only drop the optimistic state when the server agrees with it.
-    // A cached list that is still old must not flip the button back.
-    if (saveOptimistic === null) return;
-    if (savedOnServer === saveOptimistic) setSaveOptimistic(null);
-  }, [savedOnServer, saveOptimistic]);
+  // Last state the user asked for (not the last rendered value). Two quick taps
+  // on the heart therefore alternate correctly instead of sending two deletes.
+  // Kept until the user changes it again or a request fails; the journal overlay
+  // keeps the server list in sync with the intended state in the meantime.
+  const saveIntent = useRef<boolean | null>(null);
   const isSaved = (saveOptimistic ?? savedOnServer ?? false) && detailSource !== 'mine';
-  const savePop = useRef(new Animated.Value(1)).current;
+  // Hero entrance: the card grows into the page (the image starts smaller,
+  // rounded and rises into place).
+  const hero = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (!isSaved) return;
-    Animated.sequence([
-      Animated.spring(savePop, { toValue: 1.2, damping: 7, stiffness: 320, mass: 0.6, useNativeDriver: true }),
-      Animated.spring(savePop, { toValue: 1, damping: 13, stiffness: 210, mass: 0.7, useNativeDriver: true }),
+    Animated.timing(hero, { toValue: 1, duration: 340, easing: easeOutSoft, useNativeDriver: false }).start();
+  }, [hero]);
+  const savePop = useRef(new Animated.Value(1)).current;
+  const ripple = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!isSaved) {
+      ripple.setValue(0);
+      return;
+    }
+    ripple.setValue(0);
+    Animated.parallel([
+      Animated.sequence([
+        Animated.spring(savePop, { toValue: 1.32, damping: 7, stiffness: 320, mass: 0.6, useNativeDriver: true }),
+        Animated.spring(savePop, { toValue: 0.9, damping: 9, stiffness: 300, mass: 0.6, useNativeDriver: true }),
+        Animated.spring(savePop, { toValue: 1, damping: 11, stiffness: 220, mass: 0.7, useNativeDriver: true }),
+      ]),
+      Animated.timing(ripple, { toValue: 1, duration: 460, easing: Easing.out(Easing.quad), useNativeDriver: true }),
     ]).start();
-  }, [isSaved, savePop]);
+  }, [isSaved, savePop, ripple]);
 
   
   const backTarget = useTutorialTarget('tut-detail-back', { onPress: () => goBack() });
@@ -202,21 +221,34 @@ export function RecipeDetailScreen({ route }: any) {
   
   const toggleSave = async (collectionId: string | null = null) => {
     if (!recipe) return;
-    const next = !isSaved;
+    const current = saveIntent.current ?? savedOnServer ?? false;
+    const next = !current;
+    saveIntent.current = next;
     setSaveOptimistic(next);
+    const key = recipeKey || recipe.title;
     if (!next) {
       flash(t('s.savedRemoved'));
-      if (savedDoc) {
-        applyCachedList<any>('saved', (prev) => prev.filter((s) => s._id !== savedDoc._id));
-      }
+      applyCachedList<any>('saved', (prev) =>
+        prev.filter((s) => s.recipeKey !== key && (!savedDoc || s._id !== savedDoc._id)),
+      );
+      const op = setJournalOp({
+        ns: 'saved',
+        key: `saved:r:${key}`,
+        kind: 'saved-remove',
+        ...(savedDoc?._id ? { id: String(savedDoc._id) } : {}),
+        recipeKey: key,
+      });
       try {
-        if (!savedDoc) return;
         if (getConnNow() === 'offline') {
-          await addPendingOp('saved.remove', { id: savedDoc._id });
+          await addPendingOp('saved.remove', { id: savedDoc?._id ?? key, recipeKey: key });
           return;
         }
-        await removeSaved({ id: savedDoc._id });
+        await removeSaved({ ...(savedDoc?._id ? { id: savedDoc._id } : {}), recipeKey: key });
+        clearJournalOp(op);
       } catch (e) {
+        if (saveIntent.current !== false) return;
+        clearJournalOp(op);
+        saveIntent.current = null;
         setSaveOptimistic(null);
         if (savedDoc) {
           applyCachedList<any>('saved', (prev) =>
@@ -228,7 +260,7 @@ export function RecipeDetailScreen({ route }: any) {
       return;
     }
     const payload = {
-      recipeKey: recipeKey || recipe.title,
+      recipeKey: key,
       title: recipe.title,
       description: recipe.description ?? '',
       ingredients: recipe.ingredients ?? [],
@@ -248,14 +280,21 @@ export function RecipeDetailScreen({ route }: any) {
       note: (recipe as any).note,
       collectionIds: collectionId ? [collectionId] : [],
     };
-    const tempSaved = { _id: `tmp-save-${Date.now()}`, ...payload };
-    applyCachedList<any>('saved', (prev) => [tempSaved, ...prev]);
+    const tempSaved = { _id: newTempId('tmp-save'), ...payload };
+    applyCachedList<any>('saved', (prev) => [tempSaved, ...prev.filter((s) => s.recipeKey !== key)]);
+    const op = setJournalOp({ ns: 'saved', key: `saved:r:${key}`, kind: 'saved-save', recipeKey: key, payload });
     try {
       if (getConnNow() === 'offline') await addPendingOp('saved.save', payload);
-      else await saveRecipe(payload);
-      flash(t('s.savedToCollection'));
+      else {
+        await saveRecipe(payload);
+        clearJournalOp(op);
+      }
+      if (saveIntent.current === true) flash(t('s.savedToCollection'));
     } catch (e) {
+      clearJournalOp(op);
       applyCachedList<any>('saved', (prev) => prev.filter((s) => s._id !== tempSaved._id));
+      if (saveIntent.current !== true) return;
+      saveIntent.current = null;
       setSaveOptimistic(null);
       Alert.alert(t('s.xCouldNotUpdate'), e instanceof Error ? e.message : t('common.tryAgain'));
     }
@@ -284,7 +323,7 @@ export function RecipeDetailScreen({ route }: any) {
     const portions = Math.max(1, Math.min(12, logPortions));
     const r1 = (v: number) => Math.round(v * 10) / 10;
     const tempEntry = {
-      _id: `tmp-log-${Date.now()}`,
+      _id: newTempId('tmp-log'),
       title: portions > 1 ? `${recipe.title} x${portions}` : recipe.title,
       calories: r1((recipe.calories ?? 0) * portions),
       protein: r1((recipe.protein ?? 0) * portions),
@@ -295,7 +334,7 @@ export function RecipeDetailScreen({ route }: any) {
     applyCachedList<any>('tracker', (prev) => [tempEntry, ...prev]);
     setLogBusy(true);
     try {
-      await logMeal({
+      const created: any = await logMeal({
         title: portions > 1 ? `${recipe.title} x${portions}` : recipe.title,
         calories: r1((recipe.calories ?? 0) * portions),
         protein: r1((recipe.protein ?? 0) * portions),
@@ -303,8 +342,9 @@ export function RecipeDetailScreen({ route }: any) {
         fat: r1((recipe.fat ?? 0) * portions),
         eatenAt: Date.now(),
       });
+      const wasCancelled = await settleTempEntry('calorie', tempEntry._id, created?._id ?? created?.id);
       setLogOpen(false);
-      flash(tr2('Im Tracker eingetragen', 'Logged to your tracker', lang));
+      if (!wasCancelled) flash(tr2('Im Tracker eingetragen', 'Logged to your tracker', lang));
     } catch (e) {
       Alert.alert(t('s.xCouldNotLog'), e instanceof Error ? e.message : 'Please try again.');
     } finally {
@@ -328,36 +368,57 @@ export function RecipeDetailScreen({ route }: any) {
     void AsyncStorage.setItem(shareRetryKey, String(until)).catch(() => {});
   }, [shareStatus, shareRetryKey, retryUntil]);
 
-  const deleteOwn = () => {
-    Alert.alert(t('recipe.deleteConfirm'), t('recipe.deleteDesc'), [
-      { text: t('recipe.keepRecipe'), style: 'cancel' },
-      {
-        text: t('recipe.deleteRecipe'),
-        style: 'destructive',
-        onPress: () => {
-          applyCachedList<any>('mine', (prev) =>
-            prev.filter((r) => String(r?._id ?? r?.id ?? '') !== String(recipeId)),
-          );
-          goBack();
-          void (async () => {
-            try {
-              if (getConnNow() === 'offline') {
-                await addPendingOp('recipe.remove', { id: recipeId });
-                return;
-              }
-              await removeRecipe({ id: recipeId });
-            } catch (e) {
-              applyCachedList<any>('mine', (prev) =>
-                prev.some((r) => String(r?._id ?? r?.id ?? '') === String(recipeId))
-                  ? prev
-                  : [{ ...(recipe as any), _id: recipeId }, ...prev],
-              );
-              Alert.alert(t('s.xCouldNotUpdate'), e instanceof Error ? e.message : t('common.tryAgain'));
-            }
-          })();
-        },
-      },
-    ]);
+  const performDelete = () => {
+    applyCachedList<any>('mine', (prev) =>
+      prev.filter((r) => String(r?._id ?? r?.id ?? '') !== String(recipeId)),
+    );
+    if (String(recipeId ?? '').startsWith('tmp-')) cancelTempEntry(recipeId);
+    goBack();
+    if (String(recipeId ?? '').startsWith('tmp-')) return;
+    const op = setJournalOp({ ns: 'recipe', key: `recipe:id:${recipeId}`, kind: 'recipe-remove', id: String(recipeId) });
+    void (async () => {
+      try {
+        if (getConnNow() === 'offline') {
+          await addPendingOp('recipe.remove', { id: recipeId });
+          return;
+        }
+        await removeRecipe({ id: recipeId });
+        clearJournalOp(op);
+      } catch (e) {
+        clearJournalOp(op);
+        applyCachedList<any>('mine', (prev) =>
+          prev.some((r) => String(r?._id ?? r?.id ?? '') === String(recipeId))
+            ? prev
+            : [{ ...(recipe as any), _id: recipeId }, ...prev],
+        );
+        Alert.alert(t('s.xCouldNotUpdate'), e instanceof Error ? e.message : t('common.tryAgain'));
+      }
+    })();
+  };
+
+  // Delete needs a held press instead of a pop-up. A quick tap does nothing.
+  const deleteHold = useRef(new Animated.Value(0)).current;
+  const deleteFired = useRef(false);
+  const deleteAnim = useRef<Animated.CompositeAnimation | null>(null);
+  const startDeleteHold = () => {
+    deleteFired.current = false;
+    deleteHold.setValue(0);
+    deleteAnim.current = Animated.timing(deleteHold, {
+      toValue: 1,
+      duration: 650,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: false,
+    });
+    deleteAnim.current.start(({ finished }) => {
+      if (!finished || deleteFired.current) return;
+      deleteFired.current = true;
+      performDelete();
+    });
+  };
+  const endDeleteHold = () => {
+    if (deleteFired.current) return;
+    deleteAnim.current?.stop();
+    Animated.timing(deleteHold, { toValue: 0, duration: 170, easing: Easing.out(Easing.quad), useNativeDriver: false }).start();
   };
 
   if (!recipe) {
@@ -397,7 +458,17 @@ export function RecipeDetailScreen({ route }: any) {
         }}
         scrollEventThrottle={16}
       >
-        <View>
+        <Animated.View
+          style={{
+            opacity: hero.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1] }),
+            borderRadius: hero.interpolate({ inputRange: [0, 1], outputRange: [22, 0] }),
+            overflow: 'hidden',
+            transform: [
+              { scale: hero.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
+              { translateY: hero.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
+            ],
+          }}
+        >
           <RecipeImage uri={recipe.imageUrl} style={{ width: '100%', height: 250 }} />
           {recipe.imageCredit ? (
             <View
@@ -433,7 +504,7 @@ export function RecipeDetailScreen({ route }: any) {
           <View style={{ position: 'absolute', top: insets.top + 10, right: 12 }}>
             <MenuOrb tone="light" />
           </View>
-        </View>
+        </Animated.View>
 
         {stepPhotos.length ? (
           <View style={{ paddingHorizontal: 18 }}>
@@ -539,7 +610,21 @@ export function RecipeDetailScreen({ route }: any) {
                 <Pencil size={16} color={colors.textPrimary} strokeWidth={2} />
                 <Text style={{ color: colors.textPrimary, fontWeight: '600', fontSize: 14 }}>{t('recipe.edit')}</Text>
               </Pressable>
-              <Pressable onPress={deleteOwn} style={[actionGhost, { flex: 1, backgroundColor: colors.roseBg, borderColor: rgbaHelper('#e11d48', 0.25) }]}>
+              <Pressable
+                onPressIn={startDeleteHold}
+                onPressOut={endDeleteHold}
+                accessibilityHint={t('recipe.deleteDesc')}
+                style={[actionGhost, { flex: 1, backgroundColor: colors.roseBg, borderColor: rgbaHelper('#e11d48', 0.25), overflow: 'hidden' }]}
+              >
+                <Animated.View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute', left: 0, top: 0, bottom: 0, width: '100%',
+                    backgroundColor: rgbaHelper('#e11d48', 0.26),
+                    opacity: deleteHold,
+                    transform: [{ scaleX: deleteHold }],
+                  }}
+                />
                 <Trash2 size={16} color={colors.rose} strokeWidth={2} />
                 <Text style={{ color: colors.rose, fontWeight: '600', fontSize: 14 }}>{t('recipe.delete')}</Text>
               </Pressable>
@@ -586,8 +671,24 @@ export function RecipeDetailScreen({ route }: any) {
               disabled={busy}
               style={({ pressed }) => [{ width: 50, height: 50, borderRadius: 15, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: isSaved ? colors.success : colors.card, opacity: pressed ? 0.8 : 1 }]}
             >
-              <Animated.View style={{ transform: [{ scale: savePop }] }}>
-                {isSaved ? <Check size={22} color={colors.card} strokeWidth={2.6} /> : <Bookmark size={22} color={colors.textPrimary} strokeWidth={2} />}
+              {isSaved ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute', width: 50, height: 50, borderRadius: 15,
+                    borderWidth: 2, borderColor: colors.success,
+                    opacity: ripple.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.55, 0] }),
+                    transform: [{ scale: ripple.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1.45] }) }],
+                  }}
+                />
+              ) : null}
+              <Animated.View style={{ transform: [{ scale: savePop }, { rotate: savePop.interpolate({ inputRange: [0.9, 1, 1.32], outputRange: ['-8deg', '0deg', '6deg'] }) }] }}>
+                <Heart
+                  size={22}
+                  color={isSaved ? colors.card : colors.textPrimary}
+                  strokeWidth={2.2}
+                  fill={isSaved ? colors.card : 'transparent'}
+                />
               </Animated.View>
             </Pressable>
           ) : null}

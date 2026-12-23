@@ -140,12 +140,12 @@ function SignedInStack() {
     <AppShellProvider>
       <Stack.Navigator screenOptions={{ headerShown: false }} initialRouteName="Main">
         <Stack.Screen name="Main" component={RootTabs} />
-        <Stack.Screen name="Dashboard" component={DashboardScreen} />
-        <Stack.Screen name="Shopping" component={ShoppingScreen} />
-        <Stack.Screen name="Theme" component={ThemeScreen} />
-        <Stack.Screen name="Settings" component={SettingsScreen} />
-        <Stack.Screen name="Admin" component={AdminScreen} />
-        <Stack.Screen name="Legal" component={LegalScreen} />
+        <Stack.Screen name="Dashboard" component={DashboardScreen} options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="Shopping" component={ShoppingScreen} options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="Theme" component={ThemeScreen} options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="Settings" component={SettingsScreen} options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="Admin" component={AdminScreen} options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="Legal" component={LegalScreen} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="RecipeDetail" component={RecipeDetailScreen} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="RecipeForm" component={RecipeFormScreen} options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="Cooking" component={CookingScreen} options={{ animation: 'fade' }} />
@@ -265,8 +265,6 @@ function RootNavigator() {
 
 export default function App() {
   useThemeTick();
-  // React Navigation paints its own background between screens. Without this
-  // it stays light grey (#f2f2f2) even in a dark theme.
   const baseNavTheme = colors.dark ? DarkTheme : DefaultTheme;
   const navTheme = {
     ...baseNavTheme,

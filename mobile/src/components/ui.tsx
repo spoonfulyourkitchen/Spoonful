@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Pressable,
   StyleProp,
   StyleSheet,
@@ -12,7 +14,7 @@ import {
 } from 'react-native';
 import { Menu, Search } from 'lucide-react-native';
 
-import { colors, fonts, glassShadow, readableText, rgbaHelper, mutedOn } from '../theme';
+import { colors, fonts, glassShadow, nestedRadius, readableText, rgbaHelper, mutedOn } from '../theme';
 import { useConnectivity } from '../lib/offline';
 import { useTranslation } from '../lib/i18n';
 import { useAppShell } from '../navigation/Shell';
@@ -129,12 +131,23 @@ export function AppButton({
     danger: { bg: 'rgba(225,29,72,0.1)', fg: colors.rose, border: colors.roseBg, pressedBg: colors.roseBg },
   };
   const p = palettes[variant];
+  // While busy, the button becomes its own progress bar (a sheen slides across).
+  const sheen = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!busy) return;
+    sheen.setValue(0);
+    const loop = Animated.loop(
+      Animated.timing(sheen, { toValue: 1, duration: 1100, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [busy, sheen]);
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled || busy}
       style={({ pressed }) => [
-        { opacity: disabled || busy ? 0.5 : 1 },
+        { opacity: disabled || (busy && variant === 'ghost') ? 0.5 : 1 },
         pressed && !disabled && !busy ? { transform: [{ scale: 0.97 }] } : null,
         style,
       ]}
@@ -153,13 +166,29 @@ export function AppButton({
               paddingHorizontal: 18,
               borderWidth: p.border ? 1 : 0,
               borderColor: p.border,
+              overflow: 'hidden',
             },
             variant === 'dark' && glassShadow('sm'),
             variant === 'accent' && { shadowColor: colors.accent, shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
           ]}
         >
+          {busy ? (
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                width: '45%',
+                backgroundColor: rgbaHelper(p.fg, 0.16),
+                transform: [{
+                  translateX: sheen.interpolate({ inputRange: [0, 1], outputRange: [-140, 420] }),
+                }],
+              }}
+            />
+          ) : null}
           {busy ? <ActivityIndicator color={p.fg} size="small" /> : icon}
-          <Text style={[{ color: p.fg, fontWeight: '700', fontSize: 16 }, labelStyle]}>{label}</Text>
+          <Text numberOfLines={1} style={[{ color: p.fg, fontWeight: '700', fontSize: 16 }, labelStyle]}>{label}</Text>
         </View>
       )}
     </Pressable>
@@ -243,7 +272,7 @@ export function TextField(
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.7}
-            style={{ fontSize: 12, fontWeight: '700', color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.6 }}
+            style={{ fontSize: 12, fontWeight: '700', color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.6, alignSelf: 'flex-start', paddingBottom: 4 }}
           >
             {label}
           </Text>
@@ -252,7 +281,7 @@ export function TextField(
       <View
         style={[
           styles.inputWrap,
-          { backgroundColor: colors.card, borderColor: colors.cardBorder },
+          { backgroundColor: colors.card, borderColor: colors.cardBorder, borderRadius: nestedRadius(16, 3) },
         ]}
       >
         {icon ? <View style={{ marginRight: 8 }}>{icon}</View> : null}
@@ -273,6 +302,8 @@ export function SearchField({
   iconRight,
   onIconRightPress,
   style,
+  onFocus,
+  onBlur,
 }: {
   value: string;
   onChangeText: (v: string) => void;
@@ -281,9 +312,15 @@ export function SearchField({
   iconRight?: React.ReactNode;
   onIconRightPress?: () => void;
   style?: StyleProp<ViewStyle>;
+  onFocus?: () => void;
+  onBlur?: () => void;
 }) {
+  const focus = useRef(new Animated.Value(autoFocus ? 1 : 0)).current;
+  const animate = (to: number) => {
+    Animated.spring(focus, { toValue: to, damping: 15, stiffness: 240, mass: 0.6, useNativeDriver: true }).start();
+  };
   return (
-    <View
+    <Animated.View
       style={[
         {
           flexDirection: 'row',
@@ -294,24 +331,29 @@ export function SearchField({
           borderColor: colors.cardBorder,
           borderRadius: 14,
           paddingHorizontal: 12,
+          transform: [{ scale: focus.interpolate({ inputRange: [0, 1], outputRange: [1, 1.015] }) }],
         },
         style,
       ]}
     >
-      <Search color={colors.textSecondary} size={18} strokeWidth={2.2} />
+      <Animated.View style={{ transform: [{ scale: focus.interpolate({ inputRange: [0, 1], outputRange: [1, 1.12] }) }] }}>
+        <Search color={colors.textSecondary} size={18} strokeWidth={2.2} />
+      </Animated.View>
       <TextInput
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder ?? 'Search'}
         placeholderTextColor={colors.textMuted}
         autoFocus={autoFocus}
-        style={[{ flex: 1, paddingVertical: 12, fontSize: 16, color: colors.textPrimary }, { backgroundColor: 'transparent' }]}/>
+        onFocus={() => { animate(1); onFocus?.(); }}
+        onBlur={() => { animate(0); onBlur?.(); }}
+        style={{ flex: 1, paddingVertical: 12, fontSize: 16, color: colors.textPrimary, backgroundColor: 'transparent' }}/>
       {iconRight ? (
         <Pressable onPress={onIconRightPress} hitSlop={8}>
           {iconRight}
         </Pressable>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -348,6 +390,7 @@ export function PageHeader({
   eyebrow,
   title,
   subtitle,
+  subtitleNode,
   style,
   right,
   leading,
@@ -357,6 +400,7 @@ export function PageHeader({
   eyebrow?: string;
   title: string;
   subtitle?: string;
+  subtitleNode?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   right?: React.ReactNode;
   leading?: React.ReactNode;
@@ -379,14 +423,15 @@ export function PageHeader({
           paddingHorizontal: 20,
           borderBottomLeftRadius: 36,
           borderBottomRightRadius: 36,
-        },
+          userSelect: 'none',
+        } as any,
         style,
       ]}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {leading}
         {eyebrow ? (
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: '900', letterSpacing: 1.2, textTransform: 'uppercase', color: mutedOn(colors.darkButton, fg, 0.72) }}>
+          <Text selectable={false} numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: '900', letterSpacing: 1.2, textTransform: 'uppercase', color: mutedOn(colors.darkButton, fg, 0.72) }}>
             {eyebrow}
           </Text>
         ) : (
@@ -401,12 +446,14 @@ export function PageHeader({
         <MenuOrb />
       </View>
 
-      <Text style={{ fontFamily: fonts.display, fontSize: 30, lineHeight: 35, fontWeight: '900', color: fg, marginTop: 10 }}>
+      <Text selectable={false} style={{ fontFamily: fonts.display, fontSize: 30, lineHeight: 35, fontWeight: '900', color: fg, marginTop: 10 }}>
         {title}
       </Text>
 
-      {subtitle ? (
-        <Text style={{ fontSize: 13.5, lineHeight: 20, color: mutedOn(colors.darkButton, fg, 0.78), marginTop: 6 }}>{subtitle}</Text>
+      {subtitleNode ? (
+        <View style={{ marginTop: 6 }}>{subtitleNode}</View>
+      ) : subtitle ? (
+        <Text selectable={false} style={{ fontSize: 13.5, lineHeight: 20, color: mutedOn(colors.darkButton, fg, 0.78), marginTop: 6 }}>{subtitle}</Text>
       ) : null}
 
       {children ? <View style={{ marginTop: 16 }}>{children}</View> : null}

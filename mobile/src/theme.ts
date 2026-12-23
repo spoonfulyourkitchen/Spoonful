@@ -142,7 +142,6 @@ export function ensureContrast(color: string, bg: string | string[], min = MIN_B
   return pass(out) ? out : readableText(bgs[0]);
 }
 
-/** Gedämpfte Textfarbe auf einer Fläche, die trotzdem den Mindestkontrast hält. */
 export function mutedOn(bg: string, fg: string, keep = 0.75, min = MIN_BUTTON_CONTRAST): string {
   return ensureContrast(mix(bg, fg, keep), bg, min);
 }
@@ -339,11 +338,6 @@ export function applyTheme(themeId: string) {
   const theme = themeById(themeId);
   currentTheme = theme;
   Object.assign(colors, computePalette(theme));
-  // Web: native form controls (inputs, textareas, autofill, scrollbars) follow
-  // the page's color-scheme. Without this the browser paints them light/white
-  // even when the app itself is dark.
-  // The web shim reports Platform.OS as 'android', so detect the DOM directly:
-  // native builds simply have no document and skip this.
   const doc = (globalThis as any).document;
   if (doc?.documentElement?.style) {
     doc.documentElement.style.colorScheme = theme.dark ? 'dark' : 'light';
@@ -376,6 +370,25 @@ export function difficultyColor(level: 'easy' | 'medium' | 'hard' | string) {
 export function rgbaHelper(hex: string, alpha: number) {
   const c = parseColor(hex) || { r: 0, g: 0, b: 0, a: 1 };
   return `rgba(${c.r},${c.g},${c.b},${alpha})`;
+}
+
+/**
+ * Corner radius for a surface nested inside another one.
+ * Inside radius = outside radius − gap. At zero or below it stays square.
+ */
+export function nestedRadius(outer: number, gap: number): number {
+  return Math.max(0, outer - gap);
+}
+
+/** Shadow tinted in the hue of the surface it sits on. */
+export function tintedShadow(surface: string, level: 'sm' | 'md' | 'lg' = 'md') {
+  const c = parseColor(surface) || { r: 0, g: 0, b: 0, a: 1 };
+  const map = {
+    sm: { shadowOpacity: 0.16, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
+    md: { shadowOpacity: 0.22, shadowRadius: 16, shadowOffset: { width: 0, height: 7 }, elevation: 4 },
+    lg: { shadowOpacity: 0.28, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 6 },
+  } as const;
+  return { shadowColor: `rgb(${c.r}, ${c.g}, ${c.b})`, ...map[level] };
 }
 
 export function glassShadow(level: 'sm' | 'md' | 'lg' | 'xl' = 'md') {

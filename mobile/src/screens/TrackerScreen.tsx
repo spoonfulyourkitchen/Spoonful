@@ -1,4 +1,4 @@
-import { tr2, localeFor } from '../lib/hardcoded-l10n';
+import { tr2 } from '../lib/hardcoded-l10n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Modal, Pressable, ScrollView, Text, View, KeyboardAvoidingView, Platform } from 'react-native';
 
@@ -13,6 +13,8 @@ import { AppButton, GlassCard, PageHeader, TextField } from '../components/ui';
 import { TrackerExtras as TrackerPanel } from '../components/TrackerExtras';
 import { useCachedList, addPendingOp, flushPendingOps, getConnNow } from '../lib/offline';
 import { addWeightLocal } from '../lib/tracker-local';
+import { cancelTempEntry, isTempCancelled, newTempId, settleTempEntry } from '../lib/temp-entries';
+import { clearJournalOp, setJournalOp } from '../lib/optimistic-journal';
 import {
   computeTargets,
   setNutritionProfile,
@@ -23,6 +25,7 @@ import {
   type Sex,
 } from '../lib/nutrition-profile';
 import { useTranslation } from '../lib/i18n';
+import { tabScrollHandler } from '../navigation/tab-scroll';
 
 function startOfDay(ts: number) {
   const d = new Date(ts);
@@ -31,7 +34,6 @@ function startOfDay(ts: number) {
 }
 function parseNum(v: string): number | undefined {
   const n = Number(String(v ?? '').replace(',', '.'));
-  // one decimal stays: the sum in the header is only rounded for display
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 10) / 10 : undefined;
 }
 function roundN(v: number) {
@@ -45,7 +47,7 @@ function pctOf(value: number, goal: number): number {
   return Math.max(0, Math.min(100, Math.round((v / g) * 100)));
 }
 
-export function TrackerScreen() {
+export function TrackerScreen({ route }: any) {
   const entriesLive = useQuery(api.calorieEntries.list);
   const { data: entries, apply } = useCachedList('tracker', entriesLive);
   const logManual = useMutation(api.calorieEntries.logManual);
@@ -163,6 +165,22 @@ export function TrackerScreen() {
     ]).start();
   };
 
+  useEffect(() => {
+    const p = route?.params;
+    if (!p) return;
+    if (p.tab && ['meals', 'water', 'barcode', 'weight'].includes(p.tab)) {
+      const next = p.tab as 'meals' | 'water' | 'barcode' | 'weight';
+      if (next !== tabRef.current) {
+        tabRef.current = next;
+        setTab(next);
+        fade.setValue(1);
+        shift.setValue(0);
+      }
+    }
+    if (p.openForm) openForm();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route?.params?.nonce]);
+
   const proteinPct = pctOf(todayProtein, proteinGoal);
   const carbsPct = pctOf(todayCarbs, carbsGoal);
   const fatPct = pctOf(todayFat, fatGoal);
@@ -181,7 +199,8 @@ export function TrackerScreen() {
     }
     const payload = { title: name.trim(), calories: calories ?? null, protein: gramsP ?? null, carbs: gramsC ?? null, fat: gramsF ?? null };
 
-    apply((prev: any[]) => [{ _id: `tmp-${Date.now()}`, ...payload, eatenAt: Date.now() }, ...prev]);
+    const tempId = newTempId('tmp');
+    apply((prev: any[]) => [{ _id: tempId, ...payload, eatenAt: Date.now() }, ...prev]);
     setName(''); setKcal(''); setProtein(''); setCarbs(''); setFat(''); setShowForm(false);
     void (async () => {
       if (getConnNow() === 'offline') {
@@ -189,9 +208,10 @@ export function TrackerScreen() {
         return;
       }
       try {
-        await logManual({ title: payload.title, calories, protein: gramsP, carbs: gramsC, fat: gramsF });
+        const created: any = await logManual({ title: payload.title, calories, protein: gramsP, carbs: gramsC, fat: gramsF });
+        await settleTempEntry('calorie', tempId, created?._id ?? created?.id);
       } catch {
-        await addPendingOp('tracker.log', payload);
+        if (!isTempCancelled(tempId)) await addPendingOp('tracker.log', payload);
       }
     })();
   };
@@ -205,7 +225,8 @@ export function TrackerScreen() {
       carbs: scale(recipe.carbs),
       fat: scale(recipe.fat),
     };
-    apply((prev: any[]) => [{ _id: `tmp-${Date.now()}`, ...payload, eatenAt: Date.now() }, ...prev]);
+    const tempId = newTempId('tmp');
+    apply((prev: any[]) => [{ _id: tempId, ...payload, eatenAt: Date.now() }, ...prev]);
     setShowForm(false);
     setPickedRecipe(null);
     setPortions(1);
@@ -214,40 +235,45 @@ export function TrackerScreen() {
       return;
     }
     try {
-      await logManual({
+      const created: any = await logManual({
         title: payload.title,
         calories: payload.calories,
         protein: payload.protein,
         carbs: payload.carbs,
         fat: payload.fat,
       });
+      await settleTempEntry('calorie', tempId, created?._id ?? created?.id);
     } catch {
-      await addPendingOp('tracker.log', payload);
+      if (!isTempCancelled(tempId)) await addPendingOp('tracker.log', payload);
     }
   };
 
   const quickLog = async (food: { title: string; calories: number | null; protein: number | null; carbs: number | null; fat: number | null }) => {
     const payload = { title: food.title, calories: food.calories, protein: food.protein, carbs: food.carbs, fat: food.fat };
-    apply((prev: any[]) => [{ _id: `tmp-${Date.now()}`, ...payload, eatenAt: Date.now() }, ...prev]);
+    const tempId = newTempId('tmp');
+    apply((prev: any[]) => [{ _id: tempId, ...payload, eatenAt: Date.now() }, ...prev]);
     if (getConnNow() === 'offline') {
       await addPendingOp('tracker.log', payload);
       return;
     }
     try {
-      await logManual({
+      const created: any = await logManual({
         title: payload.title,
         calories: payload.calories ?? undefined,
         protein: payload.protein ?? undefined,
         carbs: payload.carbs ?? undefined,
         fat: payload.fat ?? undefined,
       });
+      await settleTempEntry('calorie', tempId, created?._id ?? created?.id);
     } catch {
-      await addPendingOp('tracker.log', payload);
+      if (!isTempCancelled(tempId)) await addPendingOp('tracker.log', payload);
     }
   };
 
   const del = (id: any) => {
     if (String(id).startsWith('tmp-')) {
+      // Still being saved: cancel the create request if it has not finished.
+      cancelTempEntry(id);
       apply((prev: any[]) => prev.filter((e: any) => e._id !== id));
       return;
     }
@@ -258,6 +284,7 @@ export function TrackerScreen() {
         style: 'destructive',
         onPress: () => {
           apply((prev: any[]) => prev.filter((e: any) => e._id !== id));
+          const op = setJournalOp({ ns: 'calorie', key: `calorie:id:${id}`, kind: 'calorie-remove', id: String(id) });
           void (async () => {
             if (getConnNow() === 'offline') {
               await addPendingOp('tracker.remove', { id });
@@ -265,6 +292,7 @@ export function TrackerScreen() {
             }
             try {
               await removeEntry({ id });
+              clearJournalOp(op);
             } catch {
               await addPendingOp('tracker.remove', { id });
             }
@@ -276,7 +304,7 @@ export function TrackerScreen() {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 24 }} keyboardShouldPersistTaps="handled" onScroll={tabScrollHandler} scrollEventThrottle={16}>
         <PageHeader
             eyebrow={t('s.trackEyebrow')}
             title={t('tracker.title')}
@@ -380,7 +408,11 @@ export function TrackerScreen() {
           <View style={{ display: tab === 'meals' ? 'none' : 'flex' }}>
             <TrackerPanel
               mode={tab === 'barcode' ? 'food' : tab === 'weight' ? 'weight' : 'water'}
-              onLocalLog={(payload: any) => apply((prev: any[]) => [{ _id: `tmp-${Date.now()}`, ...payload, eatenAt: Date.now() }, ...prev])}
+              onLocalLog={(payload: any) => {
+                const tempId = newTempId('tmp');
+                apply((prev: any[]) => [{ _id: tempId, ...payload, eatenAt: Date.now() }, ...prev]);
+                return tempId;
+              }}
             />
           </View>
         </Animated.View>

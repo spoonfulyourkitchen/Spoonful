@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { tabScrollHandler } from '../navigation/tab-scroll';
 import { Alert } from '../lib/alert';
 import {
   ArrowRight,
@@ -46,6 +47,16 @@ import { colors, fonts, rgbaHelper, mutedOn } from '../theme';
 import { navigate } from '../navigation/rootRef';
 import { showAdminLoginAlert } from '../lib/notifications';
 import { recipeLines } from '../lib/recipe';
+import { enqueueSerial } from '../lib/serial-queue';
+import { newTempId } from '../lib/temp-entries';
+import {
+  applyJournalToRows,
+  clearJournalOp,
+  clearJournalOps,
+  setJournalOp,
+  subscribeJournalReplay,
+  type JournalOp,
+} from '../lib/optimistic-journal';
 import {
   addExpense, addNamesToShopping, addNote, addPantryItem, addPlanEntry, addTask,
   fetchEvents, fetchExpenses, fetchHouseholdLists, fetchMembers, fetchNotes, fetchPantry, fetchPlan, fetchStats, fetchTasks,
@@ -93,8 +104,33 @@ export function HouseholdScreen() {
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Refs mirror the lists so fast taps always read the newest state. Actions
+  // run in parallel on different entries; a finished refresh only applies when
+  // no write is still pending, so it can never bring deleted rows back.
+  const tasksRef = useRef<HhTask[]>([]);
+  const listsRef = useRef<HhList[]>([]);
+  const shopRef = useRef<ShopItem[]>([]);
+  const pendingShopAdds = useRef(new Map<string, { cancelled: boolean; checked: boolean }>());
+  const writesPending = useRef(0);
+  const refreshSeq = useRef(0);
+  const lastErrorRef = useRef<string | null>(null);
+  const applyTasks = useCallback((updater: (prev: HhTask[]) => HhTask[]) => {
+    const next = updater(tasksRef.current);
+    tasksRef.current = next;
+    setTasks(next);
+  }, []);
+  const applyLists = useCallback((updater: (prev: HhList[]) => HhList[]) => {
+    const next = updater(listsRef.current);
+    listsRef.current = next;
+    setLists(next);
+  }, []);
+  const applyShop = useCallback((updater: (prev: ShopItem[]) => ShopItem[]) => {
+    const next = updater(shopRef.current);
+    shopRef.current = next;
+    setShop(next);
+  }, []);
 
   const [setupMode, setSetupMode] = useState<'create' | 'join'>('create');
   const [nameDraft, setNameDraft] = useState('');
@@ -128,8 +164,9 @@ export function HouseholdScreen() {
 
   useEffect(() => {
     if (!shoppingRows) return;
-    setShop(
-      shoppingRows
+    const visible = (applyJournalToRows('shopping', shoppingRows) ?? []) as any[];
+    applyShop(() =>
+      visible
         .map((r) => ({
           id: String(r?._id ?? r?.id ?? ''),
           name: String(r?.name ?? ''),
@@ -141,51 +178,76 @@ export function HouseholdScreen() {
         // Same order as the shopping tab: timestamp, then id as tie-breaker.
         .sort((a, b) => ((a.at ?? 0) - (b.at ?? 0)) || a.id.localeCompare(b.id)),
     );
-  }, [shoppingRows]);
+  }, [shoppingRows, applyShop]);
 
   const refresh = useCallback(async () => {
+    if (writesPending.current > 0) return;
+    const seq = ++refreshSeq.current;
     setLoading(true);
     try {
       const [m, tk, pl, nt, ex, ev, st, hl, pt] = await Promise.all([
         fetchMembers(), fetchTasks(), fetchPlan(), fetchNotes(), fetchExpenses(), fetchEvents(), fetchStats(), fetchHouseholdLists(), fetchPantry(),
       ]);
+      if (seq !== refreshSeq.current || writesPending.current > 0) return;
+      const visibleTasks = (applyJournalToRows<HhTask>('hhTask', tk) ?? tk) as HhTask[];
+      const visibleLists = (applyJournalToRows<HhList>('hhList', hl) ?? hl) as HhList[];
       setMembers(m);
-      setTasks(tk);
-      setPlan(pl);
-      setNotes(nt);
-      setExpenses(ex);
+      applyTasks(() => visibleTasks);
+      setPlan((applyJournalToRows<HhPlanEntry>('hhPlan', pl) ?? pl) as HhPlanEntry[]);
+      setNotes((applyJournalToRows<HhNote>('hhNote', nt) ?? nt) as HhNote[]);
+      setExpenses((applyJournalToRows<HhExpense>('hhExpense', ex) ?? ex) as HhExpense[]);
       setEvents(ev);
       setStats(st);
-      setLists(hl);
-      setPantry(pt);
+      applyLists(() => visibleLists);
+      setPantry((applyJournalToRows<HhPantryItem>('hhPantry', pt) ?? pt) as HhPantryItem[]);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('s.hhError'));
+      if (seq === refreshSeq.current) setError(e instanceof Error ? e.message : t('s.hhError'));
     } finally {
-      setLoading(false);
-      setLoaded(true);
+      if (seq === refreshSeq.current) {
+        setLoading(false);
+        setLoaded(true);
+      }
     }
-  }, [t]);
+  }, [t, applyTasks, applyLists]);
 
   useEffect(() => {
     if (!hasHousehold) return;
     void refresh();
   }, [hasHousehold, household?.name, refresh]);
 
+  // After the journal replayed unfinished household actions (e.g. after a
+  // reload), load the final server state.
+  useEffect(
+    () =>
+      subscribeJournalReplay(() => {
+        if (writesPending.current === 0) void refresh();
+      }),
+    [refresh],
+  );
+
+  // Every action is counted while it runs (also while it waits in its entry
+  // queue). Fast taps are never dropped; one single refresh runs after the last
+  // pending action, and only its answer is applied.
   const run = async (fn: () => Promise<any>, after?: () => void) => {
-    if (busyRef.current) return;
-    busyRef.current = true;
+    writesPending.current += 1;
     setBusy(true);
     try {
       await fn();
       after?.();
-      await refresh();
-      invalidateQueries(['householdCooking']);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('s.hhError'));
+      lastErrorRef.current = e instanceof Error ? e.message : t('s.hhError');
+      setError(lastErrorRef.current);
     } finally {
-      busyRef.current = false;
-      setBusy(false);
+      writesPending.current = Math.max(0, writesPending.current - 1);
+      if (writesPending.current === 0) {
+        const pendingError = lastErrorRef.current;
+        lastErrorRef.current = null;
+        setBusy(false);
+        await refresh();
+        invalidateQueries(['householdCooking']);
+        if (pendingError) setError(pendingError);
+      }
     }
   };
 
@@ -221,16 +283,17 @@ export function HouseholdScreen() {
   };
 
   const resetHouseholdView = () => {
+    refreshSeq.current += 1;
     setMembers([]);
-    setTasks([]);
+    applyTasks(() => []);
     setPlan([]);
     setNotes([]);
     setExpenses([]);
     setPantry([]);
     setEvents([]);
     setStats(null);
-    setLists([]);
-    setShop([]);
+    applyLists(() => []);
+    applyShop(() => []);
     setOpenList(null);
     setInvite(null);
     setTab('today');
@@ -283,32 +346,71 @@ export function HouseholdScreen() {
   const addToShop = () => {
     const value = shopDraft.trim();
     if (!value) return;
-    const temp: ShopItem = { id: `tmp-${Date.now()}`, name: value, checked: false };
-    setShop((all) => [...all, temp]);
+    const tempId = newTempId('tmp');
+    const temp: ShopItem = { id: tempId, name: value, checked: false };
+    pendingShopAdds.current.set(tempId, { cancelled: false, checked: false });
+    applyShop((all) => [...all, temp]);
     setShopDraft('');
     void addShopItem({ name: value })
+      .then((created: any) => {
+        const entry = pendingShopAdds.current.get(tempId);
+        pendingShopAdds.current.delete(tempId);
+        if (!entry) return;
+        const newId = String(created?._id ?? created?.id ?? '');
+        if (!newId) return;
+        if (entry.cancelled) {
+          const op = setJournalOp({ ns: 'shopping', key: `shopping:id:${newId}`, kind: 'shopping-remove', id: newId });
+          void removeShopItem({ id: newId })
+            .then(() => clearJournalOp(op))
+            .catch(() => undefined);
+          return;
+        }
+        applyShop((all) => all.map((i) => (i.id === tempId ? { ...i, id: newId } : i)));
+        if (entry.checked) {
+          const op = setJournalOp({ ns: 'shopping', key: `shopping:id:${newId}`, kind: 'shopping-toggle', id: newId, checked: true });
+          void toggleShopItem({ id: newId })
+            .then(() => clearJournalOp(op))
+            .catch(() => undefined);
+        }
+      })
       .catch((e) => {
-        setShop((all) => all.filter((i) => i.id !== temp.id));
+        pendingShopAdds.current.delete(tempId);
+        applyShop((all) => all.filter((i) => i.id !== tempId));
         setError(e instanceof Error ? e.message : t('s.hhError'));
       });
   };
 
   const toggleShop = (item: ShopItem) => {
-    const next = !item.checked;
-    setShop((all) => all.map((i) => (i.id === item.id ? { ...i, checked: next } : i)));
+    const cur = shopRef.current.find((i) => i.id === item.id) ?? item;
+    const next = !cur.checked;
+    applyShop((all) => all.map((i) => (i.id === item.id ? { ...i, checked: next } : i)));
+    if (item.id.startsWith('tmp-')) {
+      const entry = pendingShopAdds.current.get(item.id);
+      if (entry) entry.checked = next;
+      return;
+    }
+    const op = setJournalOp({ ns: 'shopping', key: `shopping:id:${item.id}`, kind: 'shopping-toggle', id: item.id, checked: next });
     void toggleShopItem({ id: item.id })
+      .then(() => clearJournalOp(op))
       .catch((e) => {
-        setShop((all) => all.map((i) => (i.id === item.id ? { ...i, checked: item.checked } : i)));
         setError(e instanceof Error ? e.message : t('s.hhError'));
+        invalidateQueries(['shoppingList']);
       });
   };
 
   const removeShopLine = (item: ShopItem) => {
-    setShop((all) => all.filter((i) => i.id !== item.id));
+    applyShop((all) => all.filter((i) => i.id !== item.id));
+    if (item.id.startsWith('tmp-')) {
+      const entry = pendingShopAdds.current.get(item.id);
+      if (entry) entry.cancelled = true;
+      return;
+    }
+    const op = setJournalOp({ ns: 'shopping', key: `shopping:id:${item.id}`, kind: 'shopping-remove', id: item.id });
     void removeShopItem({ id: item.id })
+      .then(() => clearJournalOp(op))
       .catch((e) => {
-        setShop((all) => [...all, item]);
         setError(e instanceof Error ? e.message : t('s.hhError'));
+        invalidateQueries(['shoppingList']);
       });
   };
 
@@ -322,10 +424,25 @@ export function HouseholdScreen() {
   };
 
   const clearShopping = () => {
-    const ids = openShop.map((i) => i.id).filter((id) => !id.startsWith('tmp-'));
+    const openNow = shopRef.current.filter((i) => !i.checked);
+    const ids = openNow.map((i) => i.id).filter((id) => !id.startsWith('tmp-'));
+    const temps = openNow.filter((i) => i.id.startsWith('tmp-'));
+    if (!ids.length && !temps.length) return;
+    for (const it of temps) {
+      const entry = pendingShopAdds.current.get(it.id);
+      if (entry) entry.checked = true;
+    }
+    applyShop((all) => all.map((i) => ({ ...i, checked: true })));
     if (!ids.length) return;
-    setShop((all) => all.map((i) => ({ ...i, checked: true })));
-    void run(() => setCheckedMany({ ids, checked: true }));
+    const ops: JournalOp[] = ids.map((id) =>
+      setJournalOp({ ns: 'shopping', key: `shopping:id:${id}`, kind: 'shopping-toggle', id, checked: true }),
+    );
+    void setCheckedMany({ ids, checked: true })
+      .then(() => clearJournalOps(ops))
+      .catch((e) => {
+        setError(e instanceof Error ? e.message : t('s.hhError'));
+        invalidateQueries(['shoppingList']);
+      });
   };
 
   // Recipe lists are only needed while the day picker is open. Loading them on
@@ -364,13 +481,60 @@ export function HouseholdScreen() {
     run(() => addTask(taskDraft, null, null), () => setTaskDraft(''));
 
   const toggleTask = (tk: HhTask) => {
-    const next = !tk.done;
-    setTasks((all) => all.map((item) => (item.id === tk.id ? { ...item, done: next } : item)));
-    void setTaskDone(tk.id, next)
-      .catch((e) => {
-        setTasks((all) => all.map((item) => (item.id === tk.id ? { ...item, done: tk.done } : item)));
-        setError(e instanceof Error ? e.message : t('s.hhError'));
-      });
+    const cur = tasksRef.current.find((item) => item.id === tk.id) ?? tk;
+    const next = !cur.done;
+    applyTasks((all) => all.map((item) => (item.id === tk.id ? { ...item, done: next } : item)));
+    const op = setJournalOp({ ns: 'hhTask', key: `hhTask:id:${tk.id}`, kind: 'hh-task-toggle', id: tk.id, done: next });
+    // Same task: taps run in order; on failure the refresh restores the server state.
+    void run(async () => {
+      await enqueueSerial(`hh:task:${tk.id}`, () => setTaskDone(tk.id, next));
+      clearJournalOp(op);
+    });
+  };
+
+  const removeTaskNow = (tk: HhTask) => {
+    applyTasks((all) => all.filter((item) => item.id !== tk.id));
+    const op = setJournalOp({ ns: 'hhTask', key: `hhTask:id:${tk.id}`, kind: 'hh-task-remove', id: tk.id });
+    void run(async () => {
+      await enqueueSerial(`hh:task:${tk.id}`, () => removeTask(tk.id));
+      clearJournalOp(op);
+    });
+  };
+
+  const removeNoteNow = (n: HhNote) => {
+    setNotes((all) => all.filter((item) => item.id !== n.id));
+    const op = setJournalOp({ ns: 'hhNote', key: `hhNote:id:${n.id}`, kind: 'hh-note-remove', id: n.id });
+    void run(async () => {
+      await removeNote(n.id);
+      clearJournalOp(op);
+    });
+  };
+
+  const removePantryNow = (p: HhPantryItem) => {
+    setPantry((all) => all.filter((item) => item.id !== p.id));
+    const op = setJournalOp({ ns: 'hhPantry', key: `hhPantry:id:${p.id}`, kind: 'hh-pantry-remove', id: p.id });
+    void run(async () => {
+      await removePantryItem(p.id);
+      clearJournalOp(op);
+    });
+  };
+
+  const removePlanNow = (p: HhPlanEntry) => {
+    setPlan((all) => all.filter((item) => item.id !== p.id));
+    const op = setJournalOp({ ns: 'hhPlan', key: `hhPlan:id:${p.id}`, kind: 'hh-plan-remove', id: p.id });
+    void run(async () => {
+      await removePlanEntry(p.id);
+      clearJournalOp(op);
+    });
+  };
+
+  const removeExpenseNow = (e: HhExpense) => {
+    setExpenses((all) => all.filter((item) => item.id !== e.id));
+    const op = setJournalOp({ ns: 'hhExpense', key: `hhExpense:id:${e.id}`, kind: 'hh-expense-remove', id: e.id });
+    void run(async () => {
+      await removeExpense(e.id);
+      clearJournalOp(op);
+    });
   };
 
   const assignToMe = (tk: HhTask) =>
@@ -399,27 +563,51 @@ export function HouseholdScreen() {
   }, [expenses, members.length, myProfile?.id]);
 
   const toggleHhItem = (list: HhList, index: number) => {
-    const previous = list.items;
-    const next = list.items.map((it, i) => (i === index ? { ...it, checked: !it.checked } : it));
-    setLists((all) => all.map((l) => (l.id === list.id ? { ...l, items: next } : l)));
-    void updateHouseholdList(list.id, next)
-      .catch((e) => {
-        setLists((all) => all.map((l) => (l.id === list.id ? { ...l, items: previous } : l)));
-        setError(e instanceof Error ? e.message : t('s.hhError'));
-      });
+    const cur = listsRef.current.find((l) => l.id === list.id) ?? list;
+    const next = cur.items.map((it, i) => (i === index ? { ...it, checked: !it.checked } : it));
+    applyLists((all) => all.map((l) => (l.id === list.id ? { ...l, items: next } : l)));
+    const op = setJournalOp({ ns: 'hhList', key: `hhList:id:${list.id}`, kind: 'hh-list-items', id: list.id, items: next });
+    // Whole-list updates for the same list run in tap order, so the newest
+    // checkbox state can never be overwritten by an older request.
+    void run(async () => {
+      await enqueueSerial(`hh:list:${list.id}`, () => updateHouseholdList(list.id, next));
+      clearJournalOp(op);
+    });
   };
 
-  const takeList = (list: HhList) =>
-    run(async () => {
-      const names = list.items.map((it) => it.name).filter(Boolean);
-      if (names.length) await addManyShopping({ items: names.map((name) => ({ name, recipeTitle: list.title })) });
-      await removeHouseholdList(list.id);
-    }, () => setOpenList(null));
+  const takeList = (list: HhList) => {
+    applyLists((all) => all.filter((l) => l.id !== list.id));
+    setOpenList(null);
+    const op = setJournalOp({ ns: 'hhList', key: `hhList:id:${list.id}`, kind: 'hh-list-remove', id: list.id });
+    void run(async () => {
+      try {
+        const names = list.items.map((it) => it.name).filter(Boolean);
+        if (names.length) await addManyShopping({ items: names.map((name) => ({ name, recipeTitle: list.title })) });
+        await enqueueSerial(`hh:list:${list.id}`, () => removeHouseholdList(list.id));
+        clearJournalOp(op);
+      } catch (e) {
+        clearJournalOp(op);
+        throw e;
+      }
+    });
+  };
 
   const confirmRemoveList = (list: HhList) =>
     Alert.alert(list.title, undefined, [
       { text: t('s.cropCancel'), style: 'cancel' },
-      { text: t('s.hhListRemove'), style: 'destructive', onPress: () => void run(() => removeHouseholdList(list.id)) },
+      {
+        text: t('s.hhListRemove'),
+        style: 'destructive',
+        onPress: () => {
+          applyLists((all) => all.filter((l) => l.id !== list.id));
+          setOpenList(null);
+          const op = setJournalOp({ ns: 'hhList', key: `hhList:id:${list.id}`, kind: 'hh-list-remove', id: list.id });
+          void run(async () => {
+            await enqueueSerial(`hh:list:${list.id}`, () => removeHouseholdList(list.id));
+            clearJournalOp(op);
+          });
+        },
+      },
     ]);
 
   const doRemind = () => {
@@ -526,7 +714,7 @@ export function HouseholdScreen() {
               <Text style={{ fontSize: 13, color: colors.textPrimary, lineHeight: 19 }}>{n.body}</Text>
               <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 2 }}>{n.authorName}</Text>
             </View>
-            <Pressable onPress={() => void run(() => removeNote(n.id))} hitSlop={6}>
+            <Pressable onPress={() => removeNoteNow(n)} hitSlop={6}>
               <Trash2 size={13} color={colors.rose} />
             </Pressable>
           </View>
@@ -561,7 +749,7 @@ export function HouseholdScreen() {
           <View key={p.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 10 }}>
             <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: colors.textPrimary }}>{p.name}</Text>
             {p.qty ? <Text style={{ fontSize: 12, color: colors.textSecondary }}>{p.qty}</Text> : null}
-            <Pressable onPress={() => void run(() => removePantryItem(p.id))} hitSlop={6}>
+            <Pressable onPress={() => removePantryNow(p)} hitSlop={6}>
               <Trash2 size={13} color={colors.rose} />
             </Pressable>
           </View>
@@ -610,7 +798,7 @@ export function HouseholdScreen() {
               <Text style={{ fontSize: 10.5, fontWeight: '800', color: colors.textSecondary }}>{t('s.hhAssignMe')}</Text>
             </Pressable>
           ) : null}
-          <Pressable onPress={() => void run(() => removeTask(tk.id))} hitSlop={6} accessibilityLabel={t('s.hhListRemove')}>
+          <Pressable onPress={() => removeTaskNow(tk)} hitSlop={6} accessibilityLabel={t('s.hhListRemove')}>
             <Trash2 size={14} color={colors.rose} />
           </Pressable>
         </View>
@@ -735,7 +923,7 @@ export function HouseholdScreen() {
                 <Pressable onPress={() => void planToShopping(e)} hitSlop={6} accessibilityLabel={t('s.hhPlanToShop')}>
                   <ShoppingCart size={13} color={colors.accentInk} />
                 </Pressable>
-                <Pressable onPress={() => void run(() => removePlanEntry(e.id))} hitSlop={6}>
+                <Pressable onPress={() => removePlanNow(e)} hitSlop={6}>
                   <Trash2 size={13} color={colors.rose} />
                 </Pressable>
               </View>
@@ -893,7 +1081,7 @@ export function HouseholdScreen() {
             <Text numberOfLines={1} style={{ flex: 1, fontSize: 12.5, color: colors.textPrimary }}>{e.title}</Text>
             <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>{e.payerName}</Text>
             <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.textPrimary }}>{e.amount.toFixed(2)}</Text>
-            <Pressable onPress={() => void run(() => removeExpense(e.id))} hitSlop={6}>
+            <Pressable onPress={() => removeExpenseNow(e)} hitSlop={6}>
               <Trash2 size={13} color={colors.rose} />
             </Pressable>
           </View>
@@ -940,6 +1128,8 @@ export function HouseholdScreen() {
       ) : null}
 
       <ScrollView
+        onScroll={tabScrollHandler}
+        scrollEventThrottle={16}
         contentContainerStyle={{ paddingBottom: 52 + insets.bottom }}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} tintColor={colors.accent} />}

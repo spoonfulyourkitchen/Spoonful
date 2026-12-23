@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp, Plus, ShoppingCart, Trash2, UsersRound } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -17,6 +17,16 @@ import {
   type LocalShoppingItem,
 } from '../lib/shopping-local';
 import { showNotice } from '../components/AppNotice';
+import { AnimatedCheck } from '../components/motion';
+import { tabScrollHandler } from '../navigation/tab-scroll';
+import { newTempId } from '../lib/temp-entries';
+import {
+  applyJournalToRows,
+  clearJournalOp,
+  clearJournalOps,
+  setJournalOp,
+  type JournalOp,
+} from '../lib/optimistic-journal';
 import {
   addPendingOp,
   getConnNow,
@@ -40,6 +50,15 @@ export function ShoppingScreen() {
   const clearChecked = useMutation(api.shoppingList.clearChecked);
 
   const [items, setItems] = useState<Item[]>([]);
+  // Mirror of the list for handlers, so two fast taps always use the newest
+  // state and not a stale render value.
+  const itemsRef = useRef<Item[]>([]);
+  const pendingAdds = useRef(new Map<string, { cancelled: boolean; checked: boolean }>());
+  const applyItems = useCallback((updater: (prev: Item[]) => Item[]) => {
+    const next = updater(itemsRef.current);
+    itemsRef.current = next;
+    setItems(next);
+  }, []);
   const [synced, setSynced] = useState(false);
   const [name, setName] = useState('');
   const [doneOpen, setDoneOpen] = useState(false);
@@ -70,7 +89,7 @@ export function ShoppingScreen() {
       // online flashed deleted items and old counts on every visit.
       if (!synced && getConnNow() === 'offline') {
         const local = getShoppingLocal();
-        if (local.length) setItems(local.map((i) => ({ ...i })));
+        if (local.length) applyItems(() => local.map((i) => ({ ...i })));
       }
     });
     loadDraft<string>(INPUT_DRAFT).then((value) => {
@@ -80,7 +99,7 @@ export function ShoppingScreen() {
     return () => {
       alive = false;
     };
-  }, [synced]);
+  }, [synced, applyItems]);
 
   const pending = useSyncExternalStore(subscribePendingOps, pendingOpsCount, pendingOpsCount);
 
@@ -88,14 +107,15 @@ export function ShoppingScreen() {
     if (!rows) return;
     setSynced(true);
     if (pending > 0) return;
+    const visible = (applyJournalToRows('shopping', rows) ?? []) as any[];
     const delay = pendingSettleDelay();
     if (!delay) {
-      setItems(mapRows(rows));
+      applyItems(() => mapRows(visible));
       return;
     }
-    const timer = setTimeout(() => setItems(mapRows(rows)), delay);
+    const timer = setTimeout(() => applyItems(() => mapRows(visible)), delay);
     return () => clearTimeout(timer);
-  }, [rows, mapRows, pending]);
+  }, [rows, mapRows, pending, applyItems]);
 
   useEffect(() => {
     if (!rows || migrated.current || rows.length) return;
@@ -148,54 +168,118 @@ export function ShoppingScreen() {
   const total = items.length;
   const pct = total ? Math.round((doneItems.length / total) * 100) : 0;
 
-  const onAdd = () => {
-    const value = name.trim();
-    if (!value) return;
-    const temp: Item = { id: `tmp-${Date.now()}`, name: value, checked: false, at: Date.now() };
-    setItems((all) => [...all, temp]);
-    setName('');
-    void clearDraft(INPUT_DRAFT);
-    void addItem({ name: value })
+  const removeRealItem = (id: string) => {
+    const op = setJournalOp({ ns: 'shopping', key: `shopping:id:${id}`, kind: 'shopping-remove', id });
+    void removeItem({ id })
+      .then(() => clearJournalOp(op))
+      .catch(() => {
+        void addPendingOp('shopping.remove', { id });
+      });
+  };
+
+  const toggleRealItem = (id: string, checked: boolean) => {
+    const op = setJournalOp({ ns: 'shopping', key: `shopping:id:${id}`, kind: 'shopping-toggle', id, checked });
+    void toggleItem({ id })
+      .then(() => clearJournalOp(op))
+      .catch(() => {
+        void addPendingOp('shopping.toggle', { id });
+      });
+  };
+
+  // Adds an item right away. If it is removed or checked before the server
+  // answers, that intent is applied to the created server row too.
+  const addItemNow = (value: string, recipeTitle: string | null, opts?: { checked?: boolean; at?: number }) => {
+    const tempId = newTempId('tmp');
+    const checked = !!opts?.checked;
+    const temp: Item = { id: tempId, name: value, checked, recipeTitle, at: opts?.at ?? Date.now() };
+    pendingAdds.current.set(tempId, { cancelled: false, checked });
+    applyItems((all) => [...all, temp]);
+    void addItem({ name: value, recipeTitle })
+      .then((created: any) => {
+        const entry = pendingAdds.current.get(tempId);
+        pendingAdds.current.delete(tempId);
+        if (!entry) return;
+        const newId = String(created?._id ?? created?.id ?? '');
+        if (!newId) return;
+        if (entry.cancelled) {
+          removeRealItem(newId);
+          return;
+        }
+        applyItems((all) => all.map((i) => (i.id === tempId ? { ...i, id: newId } : i)));
+        if (entry.checked) toggleRealItem(newId, true);
+      })
       .catch((e) => {
-        setItems((all) => all.filter((i) => i.id !== temp.id));
+        pendingAdds.current.delete(tempId);
+        applyItems((all) => all.filter((i) => i.id !== tempId));
         showNotice({ title: e instanceof Error ? e.message : t('s.hhError'), tone: 'error' });
       });
   };
 
+  const onAdd = () => {
+    const value = name.trim();
+    if (!value) return;
+    addItemNow(value, null);
+    setName('');
+    void clearDraft(INPUT_DRAFT);
+  };
+
   const onToggle = (item: Item) => {
-    const next = !item.checked;
-    setItems((all) => all.map((i) => (i.id === item.id ? { ...i, checked: next } : i)));
-    void toggleItem({ id: item.id })
-      .catch(() => {
-        void addPendingOp('shopping.toggle', { id: item.id });
-      });
+    const cur = itemsRef.current.find((i) => i.id === item.id) ?? item;
+    const next = !cur.checked;
+    applyItems((all) => all.map((i) => (i.id === item.id ? { ...i, checked: next } : i)));
+    if (item.id.startsWith('tmp-')) {
+      const entry = pendingAdds.current.get(item.id);
+      if (entry) entry.checked = next;
+      return;
+    }
+    toggleRealItem(item.id, next);
   };
 
   const onRemove = (item: Item) => {
-    setItems((all) => all.filter((i) => i.id !== item.id));
+    applyItems((all) => all.filter((i) => i.id !== item.id));
+    if (item.id.startsWith('tmp-')) {
+      const entry = pendingAdds.current.get(item.id);
+      if (entry) entry.cancelled = true;
+    } else {
+      removeRealItem(item.id);
+    }
     showNotice({
       title: t('s.shopRemoved', { name: item.name }),
       tone: 'info',
       actions: [{ label: t('s.undo'), onPress: () => undoRemove(item) }],
     });
-    void removeItem({ id: item.id })
-      .catch(() => {
-        void addPendingOp('shopping.remove', { id: item.id });
-      });
   };
 
   const undoRemove = (back: Item) => {
-    setItems((all) => {
-      if (all.some((i) => i.id === back.id)) return all;
-      return [...all, back].sort((a, b) => (a.at - b.at) || a.id.localeCompare(b.id));
-    });
-    void addItem({ name: back.name, recipeTitle: back.recipeTitle ?? null })
-      .catch(() => undefined);
+    if (back.id.startsWith('tmp-')) {
+      const entry = pendingAdds.current.get(back.id);
+      if (entry) {
+        // The original add is still running: simply let it finish.
+        entry.cancelled = false;
+        applyItems((all) => {
+          if (all.some((i) => i.id === back.id)) return all;
+          return [...all, back].sort((a, b) => (a.at - b.at) || a.id.localeCompare(b.id));
+        });
+        return;
+      }
+    }
+    addItemNow(back.name, back.recipeTitle ?? null, { checked: back.checked, at: back.at });
   };
 
   const clearDone = () => {
-    setItems((all) => all.filter((i) => !i.checked));
+    const ops: JournalOp[] = [];
+    for (const item of itemsRef.current) {
+      if (!item.checked) continue;
+      if (item.id.startsWith('tmp-')) {
+        const entry = pendingAdds.current.get(item.id);
+        if (entry) entry.cancelled = true;
+        continue;
+      }
+      ops.push(setJournalOp({ ns: 'shopping', key: `shopping:id:${item.id}`, kind: 'shopping-remove', id: item.id }));
+    }
+    applyItems((all) => all.filter((i) => !i.checked));
     void clearChecked({})
+      .then(() => clearJournalOps(ops))
       .catch(() => {
         void addPendingOp('shopping.clearChecked', {});
       });
@@ -203,7 +287,7 @@ export function ShoppingScreen() {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 64 }} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 64 }} keyboardShouldPersistTaps="handled" onScroll={tabScrollHandler} scrollEventThrottle={16}>
         <PageHeader eyebrow={t('shopping.whatYouNeed')} title={t('shopping.title')} subtitle={`${openItems.length} ${tn('s.shopOpen', openItems.length)}`} />
 
         {!synced ? (
@@ -324,28 +408,41 @@ export function ShoppingScreen() {
 }
 
 const ItemRow = React.memo(function ItemRow({ item, onToggle, onRemove }: { item: Item; onToggle: (item: Item) => void; onRemove: (item: Item) => void }) {
+  // Toggle squash: the check circle stretches while pressed and springs back.
+  const squash = useRef(new Animated.Value(1)).current;
+  const press = (down: boolean) => {
+    Animated.spring(squash, {
+      toValue: down ? 1.22 : 1,
+      damping: down ? 14 : 7,
+      stiffness: down ? 400 : 260,
+      mass: 0.5,
+      useNativeDriver: true,
+    }).start();
+  };
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
       <Pressable
         onPress={() => onToggle(item)}
+        onPressIn={() => press(true)}
+        onPressOut={() => press(false)}
         accessibilityRole="checkbox"
         accessibilityState={{ checked: !!item.checked }}
-        style={({ pressed }) => [{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 11, opacity: pressed ? 0.7 : 1 }]}
+        style={({ pressed }) => [{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 11, opacity: pressed ? 0.75 : 1 }]}
       >
-        <View
-          style={{
-            width: 22,
-            height: 22,
-            borderRadius: 11,
-            borderWidth: 2,
-            borderColor: item.checked ? colors.success : colors.cardBorder,
-            backgroundColor: item.checked ? colors.success : 'transparent',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          {item.checked ? <Check size={13} color="#fff" strokeWidth={3} /> : null}
-        </View>
+        <Animated.View style={{ width: 22, height: 22, transform: [{ scaleX: squash }, { scaleY: squash.interpolate({ inputRange: [1, 1.22], outputRange: [1, 0.78] }) }] }}>
+          {!item.checked ? (
+            <View
+              style={{
+                position: 'absolute',
+                left: 0, top: 0, right: 0, bottom: 0,
+                borderRadius: 11,
+                borderWidth: 2,
+                borderColor: colors.cardBorder,
+              }}
+            />
+          ) : null}
+          <AnimatedCheck checked={!!item.checked} size={22} color="#ffffff" circleColor={colors.success} />
+        </Animated.View>
         <Text
           numberOfLines={2}
           style={{
