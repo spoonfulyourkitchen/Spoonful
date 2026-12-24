@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -17,10 +18,14 @@ function buildVersionPlugin(id: string): Plugin {
   return {
     name: 'spoonful-build-version',
     generateBundle() {
+      let version = '';
+      try {
+        version = JSON.parse(fs.readFileSync(r('..', 'webapp', 'package.json'), 'utf8')).version || '';
+      } catch {}
       this.emitFile({
         type: 'asset',
         fileName: 'version.json',
-        source: JSON.stringify({ build: id }),
+        source: JSON.stringify({ build: id, version }),
       });
     },
   };

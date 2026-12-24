@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  Easing,
   KeyboardAvoidingView,
   Modal,
   PanResponder,
@@ -13,12 +14,12 @@ import {
   View,
 } from 'react-native';
 
-import { ChefHat, Clock3, Dumbbell, Leaf, Minus, Plus, Send, SlidersHorizontal, Sparkles, Sprout, Trash2, Video, WheatOff, X } from 'lucide-react-native';
+import { Check, ChefHat, ChevronRight, Clock3, Dumbbell, Leaf, Minus, Plus, Send, Sparkles, Sprout, Trash2, Video, WheatOff, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAction, useMutation, useQuery } from '../lib/convex-auth';
 import { api } from '../lib/api';
-import { colors, readableText, subscribeTheme } from '../theme';
+import { colors, mutedOn, readableText, rgbaHelper, subscribeTheme } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
 import { tabScrollHandler } from '../navigation/tab-scroll';
@@ -26,7 +27,7 @@ import { AppButton, Chip, GlassCard, TextField } from '../components/ui';
 import { ExpandableHero, HeroChip, RevealItem } from '../components/ExpandableHero';
 import { RecipeImage } from '../components/RecipeImage';
 import { CollectionModal } from '../components/CollectionModal';
-import { asRecipeFromDoc } from '../lib/recipe';
+import { asRecipeFromDoc, formatCuisine } from '../lib/recipe';
 import { setAiRunning, setAiDone, setAiError } from '../lib/aiTask';
 import { notifyAiReady } from '../lib/notifications';
 import { useConnectivity, retryConnectivity, addPendingOp, getConnNow } from '../lib/offline';
@@ -76,7 +77,7 @@ const EQUIPMENT_TEXT: Record<string, [string, string]> = {
   'air fryer': ['Heißluftfritteuse', 'Air fryer'],
   microwave: ['Mikrowelle', 'Microwave'],
 };
-const PAGE_MIN = 336;
+const PAGE_MIN = 356;
 
 function newRecipeId(): string {
   return `ai-recipe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -336,7 +337,7 @@ export function AssistantScreen() {
 
   const pushHistory = (item: any) => {
     const id = typeof item?.id === 'string' && item.id ? item.id : newRecipeId();
-    const entry = { ...item, id };
+    const entry = { ...item, id, createdAt: Number(item?.createdAt) || Date.now() };
     setHistory((cur) => {
       const next = [entry, ...cur].slice(0, 24);
       void AsyncStorage.setItem(AI_HISTORY_KEY, JSON.stringify(next)).catch(() => {});
@@ -499,6 +500,8 @@ export function AssistantScreen() {
     navigate('RecipeDetail', target);
     setTimeout(() => setPreview(false), 0);
   };
+  const heroFg = readableText(colors.darkButton);
+  const heroMuted = mutedOn(colors.darkButton, heroFg, 0.72);
 
   return (
     <Page>
@@ -509,32 +512,48 @@ export function AssistantScreen() {
           hintLabel={tr2('Weiter ziehen', 'Pull down for more', lang)}
           onOpenAll={() => setFiltersOpen(true)}
           openAllLabel={tr2('Alle Filter', 'All filters', lang)}
+          openAllCount={filterCount}
           groups={[
             {
               key: 'ai-more',
-              render: (anim: Animated.AnimatedInterpolation<number>) => {
-                const extra = [
-                  { key: 'high-protein', label: tr2('Proteinreich', 'High protein', lang), Icon: Dumbbell, active: prefs.includes('high-protein'), toggle: () => togglePref('high-protein') },
-                  { key: 'gluten-free', label: tr2('Glutenfrei', 'Gluten-free', lang), Icon: WheatOff, active: prefs.includes('gluten-free'), toggle: () => togglePref('gluten-free') },
-                  { key: 'lighter', label: t('s.chefLighter'), Icon: Leaf, active: lighter, toggle: () => setLighter((v) => !v) },
-                  { key: 'kid', label: t('s.chefKid'), Icon: ChefHat, active: kidFriendly, toggle: () => setKidFriendly((v) => !v) },
-                ];
-                return (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                    {extra.map((f, ci) => (
-                      <RevealItem key={f.key} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
-                        <HeroChip
-                          label={f.label}
-                          active={f.active}
-                          onPress={f.toggle}
-                          style={{ width: '100%' }}
-                          renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
-                        />
-                      </RevealItem>
-                    ))}
-                  </View>
-                );
-              },
+              render: (anim: Animated.AnimatedInterpolation<number>) => (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {[
+                    { key: 'high-protein', label: tr2('Proteinreich', 'High protein', lang), Icon: Dumbbell, active: prefs.includes('high-protein'), toggle: () => togglePref('high-protein') },
+                    { key: 'gluten-free', label: tr2('Glutenfrei', 'Gluten-free', lang), Icon: WheatOff, active: prefs.includes('gluten-free'), toggle: () => togglePref('gluten-free') },
+                    { key: 'lighter', label: t('s.chefLighter'), Icon: Leaf, active: lighter, toggle: () => setLighter((v) => !v) },
+                    { key: 'kid', label: t('s.chefKid'), Icon: ChefHat, active: kidFriendly, toggle: () => setKidFriendly((v) => !v) },
+                  ].map((f, ci) => (
+                    <RevealItem key={f.key} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
+                      <HeroChip
+                        label={f.label}
+                        active={f.active}
+                        onPress={f.toggle}
+                        style={{ width: '100%' }}
+                        renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
+                      />
+                    </RevealItem>
+                  ))}
+                </View>
+              ),
+            },
+            {
+              key: 'ai-time',
+              render: (anim: Animated.AnimatedInterpolation<number>) => (
+                <View style={{ flexDirection: 'row', gap: 5 }}>
+                  {TIMES.map((m, ci) => (
+                    <RevealItem key={m} anim={anim} index={ci} style={{ flex: 1 }}>
+                      <HeroChip
+                        label={`${m} ${t('common.min')}`}
+                        active={maxMinutes === m}
+                        onPress={() => setMaxMinutes(maxMinutes === m ? null : m)}
+                        style={{ width: '100%', paddingHorizontal: 4, gap: 4 }}
+                        renderIcon={(color) => <Clock3 size={12} color={color} strokeWidth={2.4} />}
+                      />
+                    </RevealItem>
+                  ))}
+                </View>
+              ),
             },
           ]}
         >
@@ -555,6 +574,34 @@ export function AssistantScreen() {
                 />
               </View>
             ))}
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10 }}>
+            <Text style={{ flex: 1, fontSize: 11, fontWeight: '900', letterSpacing: 0.9, textTransform: 'uppercase', color: heroMuted }}>
+              {tr2('Portionen', 'Servings', lang)}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, borderRadius: 999, backgroundColor: rgbaHelper(heroFg, 0.14), paddingHorizontal: 4, paddingVertical: 3 }}>
+              <Pressable
+                onPress={() => { const next = Math.max(1, servings - 1); setServings(next); void saveLocalPrefs({ householdSize: next }); }}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="minus"
+                style={({ pressed }) => [{ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Minus size={14} color={heroFg} strokeWidth={2.6} />
+              </Pressable>
+              <Text style={{ fontSize: 13, fontWeight: '800', color: heroFg, minWidth: 86, textAlign: 'center' }}>
+                {servings} {tr2(servings === 1 ? 'Portion' : 'Portionen', servings === 1 ? 'portion' : 'portions', lang)}
+              </Text>
+              <Pressable
+                onPress={() => { const next = Math.min(12, servings + 1); setServings(next); void saveLocalPrefs({ householdSize: next }); }}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="plus"
+                style={({ pressed }) => [{ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Plus size={14} color={heroFg} strokeWidth={2.6} />
+              </Pressable>
+            </View>
           </View>
         </ExpandableHero>
 
@@ -592,26 +639,49 @@ export function AssistantScreen() {
                 transform: [{ scale: pageX.interpolate({ inputRange: [-AW, 0, AW], outputRange: [0.95, 1, 0.95], extrapolate: 'clamp' }) }],
               }}
             >
-              <GlassCard pad={16} radius={22} style={{ minHeight: PAGE_MIN - 26 }}>
-                <Text style={fieldLabel}>{t('s.chefIngredientsAvail')}</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
-                  {ingredients.map((ing) => (
-                    <Chip key={ing} label={quickIngredientLabel(lang, ing)} active onPress={() => removeIng(ing)} icon={<Text style={{ color: colors.accentText, fontWeight: '800' }}>×</Text>} />
-                  ))}
-                </View>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <View style={{ flex: 1 }}>
-                    <TextField value={draft} onChangeText={setDraft} placeholder={t('s.chefIngredientPh')} onSubmitEditing={() => addIngredient(draft)} style={{ marginBottom: 0 }} />
+              <GlassCard pad={0} radius={24} style={{ minHeight: PAGE_MIN - 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12 }}>
+                  <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSoft }}>
+                    <ChefHat size={20} color={colors.accentInk} strokeWidth={2.3} />
                   </View>
-                  <Pressable onPress={() => addIngredient(draft)} style={({ pressed }) => [{ marginBottom: 14, borderRadius: 14, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent, opacity: pressed ? 0.8 : 1 }]}>
-                    <Send size={18} color={colors.accentText} strokeWidth={2.2} />
-                  </Pressable>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 16.5, fontWeight: '800', color: colors.textPrimary, letterSpacing: -0.2 }}>{t('s.chefIngredientsAvail')}</Text>
+                    <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>{tr2('Zutaten antippen oder eintippen', 'Tap or type ingredients', lang)}</Text>
+                  </View>
+                  {ingredients.length ? (
+                    <View style={{ minWidth: 26, height: 26, borderRadius: 13, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent }}>
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: colors.accentText }}>{ingredients.length}</Text>
+                    </View>
+                  ) : null}
                 </View>
-                <Text style={[fieldLabel, { marginTop: 6 }]}>{t('s.chefSuggestions')}</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {QUICK.map((q) => (
-                    <Chip key={q} label={quickIngredientLabel(lang, q)} active={ingredients.includes(q)} onPress={() => addIngredient(q)} />
-                  ))}
+                <View style={{ height: 1, backgroundColor: colors.cardBorder, marginHorizontal: 16 }} />
+                <View style={{ padding: 16, paddingTop: 14 }}>
+                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                    <View style={{ flex: 1 }}>
+                      <TextField value={draft} onChangeText={setDraft} placeholder={t('s.chefIngredientPh')} onSubmitEditing={() => addIngredient(draft)} style={{ marginBottom: 0 }} />
+                    </View>
+                    <Pressable
+                      onPress={() => addIngredient(draft)}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [{ width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent, opacity: pressed ? 0.8 : 1, transform: pressed ? [{ scale: 0.95 }] : undefined }]}
+                    >
+                      <Send size={18} color={colors.accentText} strokeWidth={2.2} />
+                    </Pressable>
+                  </View>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                    {ingredients.map((ing) => (
+                      <Chip key={ing} label={quickIngredientLabel(lang, ing)} active onPress={() => removeIng(ing)} icon={<Text style={{ color: colors.accentText, fontWeight: '800' }}>×</Text>} />
+                    ))}
+                    {!ingredients.length ? (
+                      <Text style={{ fontSize: 12.5, color: colors.textSecondary }}>{tr2('Noch keine Zutat gewählt.', 'No ingredient chosen yet.', lang)}</Text>
+                    ) : null}
+                  </View>
+                  <Text style={[fieldLabel, { marginTop: 14 }]}>{t('s.chefSuggestions')}</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {QUICK.map((q) => (
+                      <Chip key={q} label={quickIngredientLabel(lang, q)} active={ingredients.includes(q)} onPress={() => addIngredient(q)} />
+                    ))}
+                  </View>
                 </View>
               </GlassCard>
             </Animated.View>
@@ -623,16 +693,33 @@ export function AssistantScreen() {
                 transform: [{ scale: pageX.interpolate({ inputRange: [-2 * AW, -AW, 0], outputRange: [0.95, 1, 0.95], extrapolate: 'clamp' }) }],
               }}
             >
-              <GlassCard pad={16} radius={22} style={{ minHeight: PAGE_MIN - 26 }}>
-                <Text style={fieldLabel}>{t('s.chefDescribe')}</Text>
-                <TextInput
-                  value={freeText}
-                  onChangeText={setFreeText}
-                  placeholder={t('s.xPhDescribe')}
-                  placeholderTextColor={colors.textSecondary}
-                  multiline
-                  style={{ minHeight: 110, textAlignVertical: 'top', borderRadius: 14, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.card, color: colors.textPrimary, padding: 12, fontSize: 15 }}
-                />
+              <GlassCard pad={0} radius={24} style={{ minHeight: PAGE_MIN - 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12 }}>
+                  <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSoft }}>
+                    <Sparkles size={20} color={colors.accentInk} strokeWidth={2.2} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 16.5, fontWeight: '800', color: colors.textPrimary, letterSpacing: -0.2 }}>{t('s.chefDescribe')}</Text>
+                    <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>{tr2('Sag uns, worauf du Lust hast', 'Tell us what you feel like', lang)}</Text>
+                  </View>
+                </View>
+                <View style={{ height: 1, backgroundColor: colors.cardBorder, marginHorizontal: 16 }} />
+                <View style={{ padding: 16, paddingTop: 14 }}>
+                  <View style={{ borderRadius: 16, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.surfaceMuted, overflow: 'hidden' }}>
+                    <TextInput
+                      value={freeText}
+                      onChangeText={setFreeText}
+                      placeholder={t('s.xPhDescribe')}
+                      placeholderTextColor={colors.textSecondary}
+                      multiline
+                      style={{ minHeight: 170, maxHeight: 220, textAlignVertical: 'top', color: colors.textPrimary, padding: 14, fontSize: 15, lineHeight: 22, backgroundColor: 'transparent' }}
+                    />
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 }}>
+                    <Text style={{ fontSize: 11.5, color: colors.textSecondary, flex: 1 }}>{tr2('Mit KI personalisiert für dein Profil', 'Personalised by AI for your profile', lang)}</Text>
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.textSecondary, fontVariant: ['tabular-nums'] }}>{freeText.length}</Text>
+                  </View>
+                </View>
               </GlassCard>
             </Animated.View>
 
@@ -643,57 +730,44 @@ export function AssistantScreen() {
                 transform: [{ scale: pageX.interpolate({ inputRange: [-3 * AW, -2 * AW, -AW], outputRange: [0.95, 1, 0.95], extrapolate: 'clamp' }) }],
               }}
             >
-              <GlassCard pad={16} radius={22} style={{ minHeight: PAGE_MIN - 26 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                  <Video size={16} color={colors.accentInk} />
-                  <Text style={{ fontSize: 13, fontWeight: '800', color: colors.textPrimary }}>{t('s.videoTitle')}</Text>
+              <GlassCard pad={0} radius={24} style={{ minHeight: PAGE_MIN - 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12 }}>
+                  <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSoft }}>
+                    <Video size={20} color={colors.accentInk} strokeWidth={2.2} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 16.5, fontWeight: '800', color: colors.textPrimary, letterSpacing: -0.2 }}>{t('s.videoTitle')}</Text>
+                    <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>{tr2('Link einfügen, wir holen das Rezept', 'Paste a link, we fetch the recipe', lang)}</Text>
+                  </View>
                 </View>
-                <TextField value={videoUrl} onChangeText={setVideoUrl} placeholder={t('s.videoUrlPh')} autoCapitalize="none" keyboardType="url" />
-                {videoFailed ? <Text style={[pageHint, { marginTop: 10 }]}>{t('s.videoNoRecipe')}</Text> : null}
+                <View style={{ height: 1, backgroundColor: colors.cardBorder, marginHorizontal: 16 }} />
+                <View style={{ padding: 16, paddingTop: 14 }}>
+                  <View style={{ borderRadius: 16, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.surfaceMuted, paddingHorizontal: 10 }}>
+                    <TextField value={videoUrl} onChangeText={setVideoUrl} placeholder={t('s.videoUrlPh')} autoCapitalize="none" keyboardType="url" style={{ marginBottom: 0, marginTop: 8 }} inputStyle={{ backgroundColor: 'transparent' }} />
+                  </View>
+                  {videoFailed ? (
+                    <View style={{ marginTop: 10, borderRadius: 12, backgroundColor: colors.roseBg, paddingHorizontal: 12, paddingVertical: 9 }}>
+                      <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.rose }}>{t('s.videoNoRecipe')}</Text>
+                    </View>
+                  ) : (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
+                      {[
+                        tr2('1 · Link einfügen', '1 · Paste link', lang),
+                        tr2('2 · Rezept erkennen', '2 · Detect recipe', lang),
+                        tr2('3 · Prüfen & speichern', '3 · Review & save', lang),
+                      ].map((step) => (
+                        <View key={step} style={{ borderRadius: 999, backgroundColor: colors.accentSoft, paddingHorizontal: 10, paddingVertical: 6 }}>
+                          <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.accentInk }}>{step}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                  <Text style={[pageHint, { marginTop: 12, marginBottom: 0 }]}>{tr2('Funktioniert mit Reels, Shorts und TikTok-Links.', 'Works with Reels, Shorts and TikTok links.', lang)}</Text>
+                </View>
               </GlassCard>
             </Animated.View>
           </Animated.View>
         </View>
-
-        {mode === 'video' ? null : (
-        <>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.card, paddingHorizontal: 10, paddingVertical: 6 }}>
-            <Pressable onPress={() => { const next = Math.max(1, servings - 1); setServings(next); void saveLocalPrefs({ householdSize: next }); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="minus">
-              <Minus size={14} color={colors.textPrimary} />
-            </Pressable>
-            <Text style={{ fontSize: 13, fontWeight: '800', color: colors.textPrimary, minWidth: 62, textAlign: 'center' }}>
-              {servings} {tr2(servings === 1 ? 'Portion' : 'Portionen', servings === 1 ? 'portion' : 'portions', lang)}
-            </Text>
-            <Pressable onPress={() => { const next = Math.min(12, servings + 1); setServings(next); void saveLocalPrefs({ householdSize: next }); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="plus">
-              <Plus size={14} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-
-          <Pressable
-            onPress={() => setFiltersOpen(true)}
-            accessibilityRole="button"
-            style={({ pressed }) => [{
-              flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999,
-              borderWidth: 1, borderColor: filterCount ? colors.accent : colors.cardBorder,
-              backgroundColor: filterCount ? colors.accentSoft : colors.card,
-              paddingHorizontal: 12, paddingVertical: 8, opacity: pressed ? 0.85 : 1,
-            }]}
-          >
-            <SlidersHorizontal size={15} color={filterCount ? colors.accentInk : colors.textPrimary} />
-            <Text style={{ fontSize: 13, fontWeight: '700', color: filterCount ? colors.accentInk : colors.textPrimary }}>
-              {t('common.filter')}
-            </Text>
-            {filterCount ? (
-              <View style={{ minWidth: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent, paddingHorizontal: 5 }}>
-                <Text style={{ fontSize: 11, fontWeight: '800', color: colors.accentText }}>{filterCount}</Text>
-              </View>
-            ) : null}
-          </Pressable>
-
-        </View>
-        </>
-        )}
 
         <Modal visible={filtersOpen} transparent animationType="slide" onRequestClose={() => setFiltersOpen(false)}>
           <View style={{ flex: 1, backgroundColor: colors.overlayStrong, justifyContent: 'flex-end' }}>
@@ -776,28 +850,54 @@ export function AssistantScreen() {
         <AppButton label={busy ? t('assistant.generating') : t('assistant.generate')} variant="dark" style={{ marginTop: 14 }} busy={busy} icon={!busy ? <Sparkles size={18} color={colors.darkButtonText} /> : undefined} onPress={() => { aiTarget.onPress(); void run(); }} />
 
         {history.length ? (
-          <View style={{ marginTop: 20 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={fieldLabel}>{t('s.chefRecents')}</Text>
-              <Pressable onPress={clearHistory} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <View style={{ marginTop: 24 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <View>
+                <Text style={[fieldLabel, { marginBottom: 0 }]}>{t('s.chefRecents')}</Text>
+                <Text style={{ fontSize: 11.5, color: colors.textSecondary, marginTop: 2 }}>{history.length} {tr2(history.length === 1 ? 'Rezept' : 'Rezepte', history.length === 1 ? 'recipe' : 'recipes', lang)}</Text>
+              </View>
+              <Pressable onPress={clearHistory} hitSlop={8} accessibilityRole="button" style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.card, paddingHorizontal: 11, paddingVertical: 7, opacity: pressed ? 0.7 : 1 }]}>
                 <Trash2 size={13} color={colors.textSecondary} />
-                <Text style={{ fontSize: 12, color: colors.textSecondary }}>{t('s.chefClearHistory')}</Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textSecondary }}>{t('s.chefClearHistory')}</Text>
               </Pressable>
             </View>
-            {history.slice(0, 8).map((h: any, i: number) => (
-              <Pressable key={h.id ?? i} onPress={() => {
-                const id = typeof h?.id === 'string' && h.id ? h.id : newRecipeId();
-                const item = { ...h, id };
-                setResult(item);
-                setDraftKey(id);
-                setSavedKey((cur) => (cur === id ? cur : null));
-                setPreview(true);
-              }} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.cardBorder }}>
-                <Text style={{ fontSize: 14.5, color: colors.textPrimary, fontWeight: '600' }}>{h.title}</Text>
-                {h.fromVideo ? <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.accentInk, marginTop: 2 }}>{t('s.videoBadge')}</Text> : null}
-                <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>{h.cuisine} · {h.calories ?? '?'} kcal</Text>
-              </Pressable>
-            ))}
+            <GlassCard pad={4} radius={22}>
+              {history.map((h: any, i: number) => {
+                const metaParts = [
+                  h.cuisine ? formatCuisine(String(h.cuisine)) : '',
+                  h.calories != null ? `${h.calories} kcal` : '',
+                  h.prepTime ? `${h.prepTime} ${t('common.min')}` : '',
+                ].filter(Boolean);
+                return (
+                  <View key={h.id ?? i}>
+                    {i > 0 ? <View style={{ height: 1, backgroundColor: colors.cardBorder, marginLeft: 64 }} /> : null}
+                    <Pressable
+                      onPress={() => {
+                        const id = typeof h?.id === 'string' && h.id ? h.id : newRecipeId();
+                        const item = { ...h, id };
+                        setResult(item);
+                        setDraftKey(id);
+                        setSavedKey((cur) => (cur === id ? cur : null));
+                        setPreview(true);
+                      }}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10, paddingVertical: 11, opacity: pressed ? 0.72 : 1 }]}
+                    >
+                      <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSoft }}>
+                        {h.fromVideo ? <Video size={18} color={colors.accentInk} strokeWidth={2.3} /> : <Sparkles size={18} color={colors.accentInk} strokeWidth={2.2} />}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text numberOfLines={1} style={{ fontSize: 14.5, color: colors.textPrimary, fontWeight: '700' }}>{h.title}</Text>
+                        <Text numberOfLines={1} style={{ fontSize: 11.5, color: colors.textSecondary, marginTop: 3 }}>
+                          {[h.fromVideo ? t('s.videoBadge') : '', ...metaParts].filter(Boolean).join(' · ') || tr2('KI-Rezept', 'AI recipe', lang)}
+                        </Text>
+                      </View>
+                      <ChevronRight size={17} color={colors.textSecondary} />
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </GlassCard>
           </View>
         ) : null}
       </ScrollView>
@@ -812,36 +912,171 @@ export function AssistantScreen() {
         />
       ) : null}
 
-      {result && preview ? (
-        <Modal visible transparent animationType="fade" onRequestClose={() => setPreview(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
-            <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'center', padding: 18 }}>
-              <View style={{ borderRadius: 26, backgroundColor: colors.card, overflow: 'hidden' }}>
-                <RecipeImage uri={result.imageUrl} style={{ width: '100%', height: 210 }} />
-                <Pressable onPress={() => setPreview(false)} hitSlop={8} style={{ position: 'absolute', top: 14, right: 14, width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(15,23,42,0.5)', alignItems: 'center', justifyContent: 'center' }}>
-                  <X size={18} color="#fff" />
-                </Pressable>
-                <ScrollView style={{ maxHeight: 430 }} contentContainerStyle={{ padding: 18 }}>
-                  <Text style={{ fontSize: 22, fontWeight: '800', color: colors.textPrimary, fontFamily: 'serif' }}>{result.title}</Text>
-                  {result.fromVideo ? (
-                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.accentInk, marginTop: 6, letterSpacing: 0.2 }}>{t('s.videoBadge')}</Text>
-                  ) : null}
-                  <Text style={{ fontSize: 13, color: colors.textSecondary, marginTop: 4 }}>
-                    {result.cuisine || t('common.none')} · {result.calories ?? '?'} {t('common.kcal')} · {result.prepTime ?? 0} {t('common.min')}
-                  </Text>
-                  <View style={{ marginTop: 16, gap: 10 }}>
-                    <AppButton label={t('s.chefViewRecipe')} variant="dark" icon={<Sparkles size={17} color={colors.darkButtonText} />} onPress={openResult} />
-                    <Pressable onPress={() => void saveToMine()} disabled={saved} style={({ pressed }) => [{ borderRadius: 14, paddingVertical: 12, alignItems: 'center', backgroundColor: saved ? colors.accent : colors.darkButton, opacity: pressed ? 0.85 : 1 }]}>
-                      <Text style={{ color: saved ? colors.accentText : colors.darkButtonText, fontWeight: '700', fontSize: 14 }}>{saved ? `${t('assistant.saved')} ✓` : t('assistant.saveToRecipes')}</Text>
-                    </Pressable>
-                  </View>
-                </ScrollView>
-              </View>
-            </View>
-        
-        </KeyboardAvoidingView></Modal>
-      ) : null}
+      <RecipeResultSheet
+        visible={!!result && preview}
+        result={result}
+        saved={saved}
+        insets={insets}
+        lang={lang}
+        onClose={() => setPreview(false)}
+        onView={openResult}
+        onSave={() => void saveToMine()}
+      />
     </Page>
+  );
+}
+
+/** Redesigned generated-recipe sheet: photo with badge, meta pills, ingredient
+ * preview chips and two clear actions, springing up from the bottom. */
+function RecipeResultSheet({
+  visible,
+  result,
+  saved,
+  insets,
+  lang,
+  onClose,
+  onView,
+  onSave,
+}: {
+  visible: boolean;
+  result: any;
+  saved: boolean;
+  insets: { top: number; bottom: number };
+  lang: any;
+  onClose: () => void;
+  onView: () => void;
+  onSave: () => void;
+}) {
+  const { t } = useTranslation();
+  const enter = useRef(new Animated.Value(0)).current;
+  const [mounted, setMounted] = useState(visible);
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      enter.setValue(0);
+      Animated.spring(enter, { toValue: 1, damping: 18, stiffness: 210, mass: 0.9, useNativeDriver: true }).start();
+    } else if (mounted) {
+      Animated.timing(enter, { toValue: 0, duration: 180, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(({ finished }) => {
+        if (finished) setMounted(false);
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
+
+  if (!mounted || !result) return null;
+  const meta = [
+    result.cuisine ? formatCuisine(String(result.cuisine)) : '',
+    result.calories != null ? `${result.calories} ${t('common.kcal')}` : '',
+    result.prepTime ? `${result.prepTime} ${t('common.min')}` : '',
+  ].filter(Boolean);
+  const ings: string[] = Array.isArray(result.ingredients) ? result.ingredients.map(String) : [];
+
+  return (
+    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end', paddingHorizontal: 10, paddingBottom: Math.max(insets.bottom, 10) + 2 }}>
+        <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: colors.overlayStrong, opacity: enter }} />
+        <Pressable style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} onPress={onClose} accessibilityRole="button" accessibilityLabel={t('common.close')} />
+        <Animated.View
+          style={{
+            width: '100%',
+            maxWidth: 430,
+            alignSelf: 'center',
+            borderRadius: 30,
+            backgroundColor: colors.card,
+            borderWidth: 1,
+            borderColor: colors.cardBorder,
+            overflow: 'hidden',
+            opacity: enter,
+            transform: [
+              { translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [72, 0] }) },
+              { scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
+            ],
+            shadowColor: '#000000',
+            shadowOpacity: 0.28,
+            shadowRadius: 30,
+            shadowOffset: { width: 0, height: 16 },
+            elevation: 20,
+          }}
+        >
+          <View>
+            <RecipeImage uri={result.imageUrl} thumbWidth={500} style={{ width: '100%', height: 224 }} />
+            <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 96, backgroundColor: 'rgba(15,23,42,0.26)' }} />
+            <View style={{ position: 'absolute', top: 14, left: 14, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: 'rgba(15,23,42,0.62)' }}>
+              {result.fromVideo ? <Video size={12} color="#ffffff" strokeWidth={2.4} /> : <Sparkles size={12} color="#ffffff" strokeWidth={2.4} />}
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#ffffff', letterSpacing: 0.3 }}>
+                {result.fromVideo ? t('s.videoBadge') : tr2('KI-Rezept', 'AI recipe', lang)}
+              </Text>
+            </View>
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.close')}
+              style={({ pressed }) => [{ position: 'absolute', top: 14, right: 14, width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15,23,42,0.62)', opacity: pressed ? 0.7 : 1 }]}
+            >
+              <X size={18} color="#ffffff" strokeWidth={2.4} />
+            </Pressable>
+          </View>
+
+          <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 14 }} showsVerticalScrollIndicator={false}>
+            <Text style={{ fontFamily: 'serif', fontSize: 23, lineHeight: 28, fontWeight: '800', color: colors.textPrimary, letterSpacing: -0.3 }}>
+              {result.title}
+            </Text>
+            {meta.length ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                {meta.map((m: string) => (
+                  <View key={m} style={{ borderRadius: 999, backgroundColor: colors.surfaceMuted, paddingHorizontal: 11, paddingVertical: 5 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textSecondary }}>{m}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            {result.description ? (
+              <Text numberOfLines={3} style={{ fontSize: 13.5, lineHeight: 19.5, color: colors.textSecondary, marginTop: 10 }}>
+                {result.description}
+              </Text>
+            ) : null}
+            {ings.length ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 13 }}>
+                {ings.slice(0, 5).map((ing, i) => (
+                  <View key={`${ing}-${i}`} style={{ borderRadius: 999, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.bg, paddingHorizontal: 10, paddingVertical: 5 }}>
+                    <Text numberOfLines={1} style={{ maxWidth: 130, fontSize: 11.5, fontWeight: '600', color: colors.textPrimary }}>{ing}</Text>
+                  </View>
+                ))}
+                {ings.length > 5 ? (
+                  <View style={{ borderRadius: 999, backgroundColor: colors.accentSoft, paddingHorizontal: 10, paddingVertical: 5 }}>
+                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.accentInk }}>+{ings.length - 5}</Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+          </ScrollView>
+
+          <View style={{ gap: 8, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 14, borderTopWidth: 1, borderTopColor: colors.cardBorder, backgroundColor: colors.card }}>
+            <Pressable
+              onPress={onView}
+              accessibilityRole="button"
+              style={({ pressed }) => [{ height: 52, borderRadius: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: colors.darkButton, opacity: pressed ? 0.88 : 1 }]}
+            >
+              <Sparkles size={17} color={colors.darkButtonText} strokeWidth={2.2} />
+              <Text numberOfLines={1} style={{ fontSize: 14.5, fontWeight: '800', color: colors.darkButtonText }}>{t('s.chefViewRecipe')}</Text>
+            </Pressable>
+            <Pressable
+              onPress={onSave}
+              disabled={saved}
+              accessibilityRole="button"
+              style={({ pressed }) => [{ height: 50, borderRadius: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: saved ? colors.accent : colors.cardBorder, backgroundColor: saved ? colors.accent : colors.card, opacity: pressed ? 0.82 : 1 }]}
+            >
+              {saved ? <Check size={16} color={colors.accentText} strokeWidth={3} /> : <Plus size={16} color={colors.textPrimary} strokeWidth={2.6} />}
+              <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '800', color: saved ? colors.accentText : colors.textPrimary }}>
+                {saved ? t('assistant.saved') : t('assistant.saveToRecipes')}
+              </Text>
+            </Pressable>
+          </View>
+        </Animated.View>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 

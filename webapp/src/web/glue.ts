@@ -3,22 +3,13 @@ import { SUPABASE_URL } from '../../../mobile/src/config';
 
 const origin = window.location.origin;
 const env = (import.meta as any).env ?? {};
-/** Build base: '/' locally, '/Spoonful/' when hosted inside the community site. */
 const base = String(env.BASE_URL || '/');
 
-/** Where Supabase sends the browser after signup / email confirmation / OAuth. */
 export const WEB_AUTH_REDIRECT = String(env.VITE_AUTH_REDIRECT_URL || new URL(base, `${origin}/`).href);
-/** Where Supabase sends the browser after a password reset. */
 export const WEB_RESET_REDIRECT = String(
   env.VITE_RESET_REDIRECT_URL || `${new URL(base, `${origin}/`).href}?type=recovery`,
 );
 
-/**
- * The mobile app deep-links back into `spoonful://…`. In a browser those URLs are
- * unreachable, so the same calls are pointed at this origin. Everything else
- * (session handling, token exchange) stays in the app's own auth-link module,
- * which reads the tokens out of the current URL.
- */
 function patchSupabaseRedirects() {
   const auth = supabase.auth as any;
 
@@ -51,7 +42,6 @@ function patchSupabaseRedirects() {
 
 let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Keeps access tokens out of the address bar once the app has picked them up. */
 function scheduleTokenCleanup() {
   const sensitive = /(access_token|refresh_token|token_hash|code)=/i.test(
     `${window.location.search}${window.location.hash}`,
@@ -64,11 +54,6 @@ function scheduleTokenCleanup() {
   }, 2500);
 }
 
-/**
- * The offline probe requests the bare project URL, which returns no CORS
- * headers in a browser. Point it at the health endpoint instead so a working
- * connection is not mistaken for an offline one.
- */
 function patchConnectivityProbe() {
   const nativeFetch = window.fetch.bind(window);
   window.fetch = ((input: any, init?: any) => {
@@ -81,11 +66,6 @@ function patchConnectivityProbe() {
   }) as typeof window.fetch;
 }
 
-/**
- * Desktop: the eight bottom tabs are wider than the window. Browsers scroll
- * them only with shift+wheel or the scrollbar, so a normal wheel, a mouse drag
- * and the arrow keys scroll the tab bar sideways.
- */
 function findTabScroller(): HTMLElement | null {
   const tab = document.querySelector('[role="tab"]');
   if (!tab) return null;
@@ -186,7 +166,6 @@ function enhanceTabBar() {
   });
 }
 
-/** React Navigation writes the route name into the document title. */
 function keepDocumentTitle() {
   const apply = () => {
     if (!document.title || document.title === 'undefined') document.title = 'Spoonful';
@@ -196,15 +175,113 @@ function keepDocumentTitle() {
   if (title) new MutationObserver(apply).observe(title, { childList: true });
 }
 
+/**
+ * Blocks the browser's own pull-to-refresh while the finger starts on a
+ * pull-down head. Without this Chrome reloads the page mid gesture on Android.
+ */
+function guardPullToRefresh() {
+  let active = false;
+  let startX = 0;
+  let startY = 0;
+  const scrollTopOf = (target: EventTarget | null): number => {
+    let node = target as HTMLElement | null;
+    while (node && node !== document.body) {
+      const cs = getComputedStyle(node);
+      if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 2) {
+        return node.scrollTop;
+      }
+      node = node.parentElement;
+    }
+    return window.scrollY || 0;
+  };
+  document.addEventListener(
+    'touchstart',
+    (event) => {
+      if (event.touches.length !== 1) {
+        active = false;
+        return;
+      }
+      const el = event.target as Element | null;
+      active = !!(el && el.closest && el.closest('[data-pull-head="1"]'));
+      if (active) {
+        startX = event.touches[0].clientX;
+        startY = event.touches[0].clientY;
+      }
+    },
+    { passive: true, capture: true },
+  );
+  document.addEventListener(
+    'touchmove',
+    (event) => {
+      if (!active || event.touches.length !== 1) return;
+      const t = event.touches[0];
+      const dy = t.clientY - startY;
+      const dx = t.clientX - startX;
+      if (dy > 3 && dy > Math.abs(dx) * 1.05 && scrollTopOf(event.target) <= 0) {
+        if (event.cancelable) event.preventDefault();
+      }
+    },
+    { passive: false, capture: true },
+  );
+  const stop = () => {
+    active = false;
+  };
+  document.addEventListener('touchend', stop, { passive: true, capture: true });
+  document.addEventListener('touchcancel', stop, { passive: true, capture: true });
+}
+
+const LAST_SCREEN_KEY = 'spoonful:last-screen';
+const MAIN_SCREEN_PATH = /^\/(app\/)?(library|my-recipes|assistant|tracker|shopping-tab|household)(\/|$)/;
+
+/** Opening the app returns to the tab that was open last, without a splash wait. */
+function installLastScreen() {
+  try {
+    const path = window.location.pathname;
+    const isRoot = /^\/(app\/?)?$/.test(path);
+    const saved = window.localStorage.getItem(LAST_SCREEN_KEY);
+    const hasAuthParams = /[?&](type=recovery|code=|access_token|error|token_hash)/.test(window.location.search + window.location.hash);
+    if (isRoot && saved && MAIN_SCREEN_PATH.test(saved) && !hasAuthParams) {
+      window.history.replaceState(null, '', saved);
+    }
+    if (MAIN_SCREEN_PATH.test(window.location.pathname)) {
+      window.localStorage.setItem(LAST_SCREEN_KEY, window.location.pathname);
+    }
+  } catch {}
+  const remember = () => {
+    try {
+      if (MAIN_SCREEN_PATH.test(window.location.pathname)) {
+        window.localStorage.setItem(LAST_SCREEN_KEY, window.location.pathname);
+      }
+    } catch {}
+  };
+  try {
+    const wrap = (name: 'pushState' | 'replaceState') => {
+      const original = window.history[name].bind(window.history);
+      window.history[name] = ((...args: any[]) => {
+        const result = (original as any)(...args);
+        remember();
+        return result;
+      }) as any;
+    };
+    wrap('pushState');
+    wrap('replaceState');
+  } catch {}
+  window.addEventListener('popstate', remember);
+  window.addEventListener('hashchange', remember);
+}
+
 export function installWebGlue() {
   keepDocumentTitle();
   enhanceTabBar();
   patchConnectivityProbe();
   patchSupabaseRedirects();
   scheduleTokenCleanup();
+  guardPullToRefresh();
+  installLastScreen();
   window.addEventListener('hashchange', scheduleTokenCleanup);
 
-  // React Native Web leaves the surface white when the browser is pulled down.
   document.documentElement.style.height = '100%';
   document.body.style.height = '100%';
+  document.documentElement.style.overscrollBehavior = 'none';
+  document.body.style.overscrollBehavior = 'none';
 }

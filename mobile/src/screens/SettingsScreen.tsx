@@ -1,5 +1,5 @@
-import { tr2, localeFor } from '../lib/hardcoded-l10n';
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { tr2 } from '../lib/hardcoded-l10n';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   KeyboardAvoidingView,
   Linking,
@@ -20,7 +20,7 @@ import { convexClient, useAction, useAuthActions, useMutation, useQuery } from '
 import { cacheRemove } from '../lib/offline';
 import { hydrateAccountFromServer, importAccountData } from '../lib/account-sync';
 import { readBackupFile, saveBackupToFolder } from '../lib/backup-file';
-import { useTranslation, LANGUAGES, isRestartRequired, markLanguagePickerShown, tryReloadApp } from '../lib/i18n';
+import { useTranslation, LANGUAGES, isRestartRequired, markLanguagePickerShown, tryReloadApp, translate, type Language } from '../lib/i18n';
 import { loadPrefs, savePrefs, NotifPrefs } from '../lib/notifications';
 import { api } from '../lib/api';
 import { APP_VERSION } from '../config';
@@ -30,7 +30,7 @@ import { navigate } from '../navigation/rootRef';
 import { Divider, GlassCard, PageHeader } from '../components/ui';
 import { LanguagePicker } from '../components/LanguagePicker';
 import { ProfileEditor } from '../components/ProfileEditor';
-import { Popup } from '../components/Popup';
+import { showNotice } from '../components/AppNotice';
 import { restartTutorial } from '../lib/tutorial';
 import { clearCrashLog, getCrashLog, subscribeCrashLog } from '../lib/crash-log';
 import { useAdminQuickReport } from '../lib/app-prefs';
@@ -41,7 +41,7 @@ function useCrashLog() {
 
 export function SettingsScreen() {
   const { signOut } = useAuthActions();
-  const { t, lang } = useTranslation();
+  const { t, lang, setLang } = useTranslation();
   const user = useQuery(api.users.currentUser);
   
   const isAdmin = useQuery(api.admin.isAdmin) === true;
@@ -49,7 +49,7 @@ export function SettingsScreen() {
   const errors = useCrashLog();
   const [langOpen, setLangOpen] = useState(false);
   
-  const [popup, setPopup] = useState<{ title: string; body: string; restart?: boolean } | null>(null);
+  const langBeforePick = useRef(lang);
   const [prefs, setPrefs] = useState<NotifPrefs | null>(null);
   
   const [quickReport, setQuickReportPref] = useAdminQuickReport();
@@ -298,7 +298,10 @@ export function SettingsScreen() {
             icon={<Globe size={18} color={colors.accentInk} />}
             label={t('settings.language')}
             value={LANGUAGES.find((l) => l.code === lang)?.native ?? lang}
-            onPress={() => setLangOpen(true)}
+            onPress={() => {
+              langBeforePick.current = lang;
+              setLangOpen(true);
+            }}
           />
         </GlassCard>
 
@@ -328,7 +331,7 @@ export function SettingsScreen() {
             icon={<Play size={18} color={colors.accentInk} />}
             label={t('tut.restart')}
             onPress={() => {
-              void restartTutorial().then(() => setPopup({ title: t('tut.resetTitle'), body: t('tut.resetBody') }));
+              void restartTutorial().then(() => showNotice({ title: t('tut.resetTitle'), body: t('tut.resetBody'), tone: 'info' }));
             }}
           />
           <Divider style={{ marginLeft: 16 }} />
@@ -530,36 +533,36 @@ export function SettingsScreen() {
       <LanguagePicker
         visible={langOpen}
         onClose={() => setLangOpen(false)}
-        onPicked={() => {
-          if (isRestartRequired()) {
-            setPopup({ title: t('langue.restartTitle'), body: t('langue.restartBody'), restart: true });
-          } else {
-            setPopup({ title: t('langue.changed'), body: t('langue.title') });
-          }
+        onPicked={(next: Language) => {
+          const prev = langBeforePick.current;
+          if (prev === next) return;
+          // In-app notice in the new language, with an Undo that switches back
+          // at once. No blocking phone pop-up.
+          const restart = isRestartRequired();
+          const picked = LANGUAGES.find((l) => l.code === next);
+          showNotice({
+            title: translate('langue.changed'),
+            body: restart ? translate('langue.restartBody') : (picked?.native ?? translate('langue.title')),
+            tone: 'success',
+            duration: 6500,
+            actions: [
+              ...(restart
+                ? [{
+                    label: translate('langue.restartNow'),
+                    onPress: () => {
+                      const reloaded = tryReloadApp();
+                      if (!reloaded) markLanguagePickerShown();
+                    },
+                  }]
+                : []),
+              {
+                label: translate('s.undo'),
+                variant: 'ghost' as const,
+                onPress: () => setLang(prev),
+              },
+            ],
+          });
         }}
-      />
-      <Popup
-        visible={!!popup}
-        onClose={() => setPopup(null)}
-        closeLabel={t('common.close')}
-        icon={<Globe size={20} color={colors.accentInk} />}
-        title={popup?.title ?? ''}
-        body={popup?.body}
-        actions={
-          popup?.restart
-            ? [
-                {
-                  label: t('langue.restartNow'),
-                  onPress: () => {
-                    setPopup(null);
-                    const reloaded = tryReloadApp();
-                    if (!reloaded) markLanguagePickerShown();
-                  },
-                },
-                { label: t('common.cancel'), variant: 'ghost', onPress: () => setPopup(null) },
-              ]
-            : [{ label: t('common.close'), onPress: () => setPopup(null) }]
-        }
       />
     </Page>
   );

@@ -18,7 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Alert } from '../lib/alert';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CakeSlice, CalendarDays, Check, ChefHat, Clock3, Dumbbell, Filter, Flag, Flame, Leaf, Moon, Search, Shuffle, Sprout, Sun, Sunrise, WheatOff, X } from 'lucide-react-native';
+import { CakeSlice, CalendarDays, Check, ChefHat, ChevronDown, Clock3, Dumbbell, Filter, Flag, Flame, Globe2, Leaf, Moon, Search, Shuffle, Sprout, Sun, Sunrise, WheatOff, X } from 'lucide-react-native';
 import { useQuery } from '../lib/convex-auth';
 import { api, runOp } from '../lib/api';
 import { colors, fonts, mutedOn, nestedRadius, readableText, rgbaHelper } from '../theme';
@@ -79,8 +79,12 @@ function timeBucket(minutes: number): number {
   return 3;
 }
 
-const DIET_TAGS: Record<string, string> = { vegetarian: 'vegetarian', vegan: 'vegan', pescatarian: 'pescatarian', halal: 'halal', kosher: 'kosher', glutenFree: 'gluten-free', lactoseFree: 'dairy-free' };
-const ALLERGY_TAGS: Record<string, string> = { nuts: 'nut-free', milk: 'dairy-free', gluten: 'gluten-free' };
+// Tags stored on catalog recipes use underscores (see catalog_meta.diets).
+const DIET_TAGS: Record<string, string> = { vegetarian: 'vegetarian', vegan: 'vegan', pescatarian: 'pescatarian', halal: 'halal', kosher: 'kosher', glutenFree: 'gluten_free', lactoseFree: 'dairy_free' };
+const ALLERGY_TAGS: Record<string, string> = { nuts: 'nut_free', milk: 'dairy_free', gluten: 'gluten_free' };
+const normDiet = (d: unknown): string => String(d ?? '').trim().toLowerCase().replace(/-/g, '_');
+const normDiets = (list: unknown): string[] =>
+  Array.isArray(list) ? Array.from(new Set(list.map(normDiet).filter(Boolean))) : [];
 
 const MEAL_LABEL_KEYS: Record<string, string> = {
   breakfast: 'library.breakfast', main: 'library.mainCourse', lunch: 'library.mainCourse',
@@ -223,7 +227,7 @@ export function LibraryScreen() {
         if (typeof s.timeRange === 'string') setTimeRange(s.timeRange);
         if (typeof s.calories === 'string') setCalories(s.calories);
         if (typeof s.difficulty === 'string') setDifficulty(s.difficulty);
-        if (Array.isArray(s.diets)) setDiets(s.diets.filter((d: unknown) => typeof d === 'string'));
+        if (Array.isArray(s.diets)) setDiets(normDiets(s.diets));
         if (['title', 'quick', 'calories', 'newest'].includes(s.sort)) setSort(s.sort);
       })
       .catch(() => {})
@@ -292,7 +296,7 @@ export function LibraryScreen() {
     setTimeRange(p.timeRange ?? 'all');
     setCalories(p.calories ?? 'all');
     setDifficulty(p.difficulty ?? 'all');
-    setDiets(Array.isArray(p.diets) ? p.diets : []);
+    setDiets(normDiets(p.diets));
     setSort(p.sort ?? 'title');
   };
 
@@ -658,92 +662,88 @@ export function LibraryScreen() {
     { slot: 'dinner' as MealSlot, label: tr2('Abendessen', 'Dinner', lang), Icon: Moon },
     { slot: 'dessert' as MealSlot, label: t('library.dessert'), Icon: CakeSlice },
   ];
-  const breakfastActive = effectiveMealSlot === 'breakfast' && (mealSlot !== null || mealType !== 'all');
-  const toggleBreakfast = () => {
-    if (breakfastActive) { setMealSlot(null); setMealType('all'); return; }
-    setMealSlot('breakfast');
-    setMealType('breakfast');
-  };
-  // The original four quick filters are back (one row, same design as the meal
-  // chips), followed by the newer pull groups. Only the meal chips swipe.
-  const legacyFilters = [
+  // Filter layers in the head (one layer per pull, no filter appears twice):
+  // pull 1 calories row, pull 2 most-used filters, pull 3 more filters.
+  const calorieChips = [
+    { value: '0-400', label: tr2('Unter 400', 'Under 400', lang) },
+    { value: '400-700', label: '400–700' },
+    { value: 'over700', label: tr2('Über 700', 'Over 700', lang) },
+    { value: 'all', label: t('common.all') },
+  ];
+  const popularFilters = [
+    { key: 'high_protein', label: tr2('Proteinreich', 'High protein', lang), Icon: Dumbbell, active: diets.includes('high_protein'), toggle: () => toggleDiet('high_protein') },
+    { key: 'low_carb', label: 'Low Carb', Icon: Flame, active: diets.includes('low_carb'), toggle: () => toggleDiet('low_carb') },
+    { key: 'vegetarian', label: tr2('Vegetarisch', 'Vegetarian', lang), Icon: Leaf, active: diets.includes('vegetarian'), toggle: () => toggleDiet('vegetarian') },
+    { key: 'vegan', label: 'Vegan', Icon: Sprout, active: diets.includes('vegan'), toggle: () => toggleDiet('vegan') },
+  ];
+  const moreFilters = [
     { key: 'quick', label: tr2('Schnell', 'Quick', lang), Icon: Clock3, active: timeRange === 'under15', toggle: () => setTimeRange(timeRange === 'under15' ? 'all' : 'under15') },
     { key: 'easy', label: tr2('Einfach', 'Easy', lang), Icon: ChefHat, active: difficulty === 'easy', toggle: () => setDifficulty(difficulty === 'easy' ? 'all' : 'easy') },
-    { key: 'light', label: tr2('Leicht', 'Light', lang), Icon: Flame, active: calories === '0-400', toggle: () => setCalories(calories === '0-400' ? 'all' : '0-400') },
-    { key: 'breakfast', label: t('library.breakfast'), Icon: Sunrise, active: breakfastActive, toggle: toggleBreakfast },
+    { key: 'gluten_free', label: tr2('Glutenfrei', 'Gluten-free', lang), Icon: WheatOff, active: diets.includes('gluten_free'), toggle: () => toggleDiet('gluten_free') },
+    { key: 'seasonal', label: t('feat.inSeason'), Icon: CalendarDays, active: seasonal, toggle: () => { setSeasonal((v) => !v); setPantry([]); } },
   ];
+  const renderChipGrid = (anim: Animated.AnimatedInterpolation<number>, list: typeof popularFilters) => (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+      {list.map((f, ci) => (
+        <RevealItem key={f.key} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
+          <HeroChip
+            label={f.label}
+            active={f.active}
+            onPress={f.toggle}
+            style={{ width: '100%' }}
+            renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
+          />
+        </RevealItem>
+      ))}
+    </View>
+  );
   const filterGroups = [
     {
-      key: 'legacy',
+      key: 'calories',
       render: (anim: Animated.AnimatedInterpolation<number>) => (
         <View style={{ flexDirection: 'row', gap: 5 }}>
-          {legacyFilters.map((f, ci) => (
-            <RevealItem key={f.key} anim={anim} index={ci} style={{ flex: 1 }}>
+          {calorieChips.map((c, ci) => (
+            <RevealItem key={c.value} anim={anim} index={ci} style={{ flex: 1 }}>
               <HeroChip
-                label={f.label}
-                active={f.active}
-                onPress={f.toggle}
+                label={c.label}
+                active={c.value === 'all' ? calories === 'all' : calories === c.value}
+                onPress={() => setCalories(c.value === 'all' || calories === c.value ? 'all' : c.value)}
                 style={{ width: '100%', paddingHorizontal: 4, gap: 4 }}
-                renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
+                renderIcon={(color) => <Flame size={12} color={color} strokeWidth={2.4} />}
               />
             </RevealItem>
           ))}
         </View>
       ),
     },
-    {
-      key: 'group-1',
-      render: (anim: Animated.AnimatedInterpolation<number>) => (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-          {[
-            { key: 'quick', label: tr2('Schnell', 'Quick', lang), Icon: Clock3, active: timeRange === 'under15', toggle: () => setTimeRange(timeRange === 'under15' ? 'all' : 'under15') },
-            { key: 'easy', label: tr2('Einfach', 'Easy', lang), Icon: ChefHat, active: difficulty === 'easy', toggle: () => setDifficulty(difficulty === 'easy' ? 'all' : 'easy') },
-            { key: 'light', label: tr2('Unter 400 kcal', 'Under 400 kcal', lang), Icon: Flame, active: calories === '0-400', toggle: () => setCalories(calories === '0-400' ? 'all' : '0-400') },
-            { key: 'vegetarian', label: tr2('Vegetarisch', 'Vegetarian', lang), Icon: Leaf, active: diets.includes('vegetarian'), toggle: () => toggleDiet('vegetarian') },
-          ].map((f, ci) => (
-            <RevealItem key={f.key} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
-              <HeroChip
-                label={f.label}
-                active={f.active}
-                onPress={f.toggle}
-                style={{ width: '100%' }}
-                renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
-              />
-            </RevealItem>
-          ))}
-        </View>
-      ),
-    },
-    {
-      key: 'group-2',
-      render: (anim: Animated.AnimatedInterpolation<number>) => (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-          {[
-            { key: 'vegan', label: 'Vegan', Icon: Sprout, active: diets.includes('vegan'), toggle: () => toggleDiet('vegan') },
-            { key: 'high_protein', label: tr2('Proteinreich', 'High protein', lang), Icon: Dumbbell, active: diets.includes('high_protein'), toggle: () => toggleDiet('high_protein') },
-            { key: 'gluten_free', label: tr2('Glutenfrei', 'Gluten-free', lang), Icon: WheatOff, active: diets.includes('gluten_free'), toggle: () => toggleDiet('gluten_free') },
-            { key: 'seasonal', label: t('feat.inSeason'), Icon: CalendarDays, active: seasonal, toggle: () => { setSeasonal((v) => !v); setPantry([]); } },
-          ].map((f, ci) => (
-            <RevealItem key={f.key} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
-              <HeroChip
-                label={f.label}
-                active={f.active}
-                onPress={f.toggle}
-                style={{ width: '100%' }}
-                renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
-              />
-            </RevealItem>
-          ))}
-        </View>
-      ),
-    },
+    { key: 'popular', render: (anim: Animated.AnimatedInterpolation<number>) => renderChipGrid(anim, popularFilters) },
+    { key: 'more', render: (anim: Animated.AnimatedInterpolation<number>) => renderChipGrid(anim, moreFilters) },
   ];
+  const cuisineLabel = cuisine === 'all' ? tr2('Küche', 'Cuisine', lang) : formatCuisine(cuisine);
+  const cuisineButton = (
+    <Pressable
+      onPress={() => { setCuisineQuery(''); setCuisineOpen(true); tutorialAction('tut-library-chip'); }}
+      accessibilityRole="button"
+      accessibilityLabel={tr2('Küche wählen', 'Choose cuisine', lang)}
+      style={({ pressed }) => [{
+        flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999,
+        paddingHorizontal: 10, paddingVertical: 8,
+        backgroundColor: cuisine !== 'all' ? heroFg : rgbaHelper(heroFg, 0.14),
+        opacity: pressed ? 0.8 : 1,
+      }]}
+    >
+      <Globe2 size={14} color={cuisine !== 'all' ? colors.darkButton : heroFg} strokeWidth={2.4} />
+      <Text numberOfLines={1} style={{ maxWidth: 92, fontSize: 11.5, fontWeight: '800', color: cuisine !== 'all' ? colors.darkButton : heroFg }}>{cuisineLabel}</Text>
+      <ChevronDown size={13} color={cuisine !== 'all' ? colors.darkButton : heroFg} strokeWidth={2.6} />
+    </Pressable>
+  );
 
   const listHeader = (
     <>
       <ExpandableHero
         eyebrow={t('library.explore')}
         title={t('library.title')}
+        right={cuisineButton}
         style={{ marginBottom: 14 }}
         subtitleNode={
           <CountUp
@@ -1292,12 +1292,27 @@ const RecipeTile = React.memo(function RecipeTile({
   const diff = difficultyColor(recipe.difficulty);
   const cardWidth = single ? undefined : width;
   const imgRef = useRef<any>(null);
+  // Image grows in first, then title, meta and calories follow in quick steps
+  // while the photo is still settling (never everything at once).
+  const enter = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    enter.setValue(0);
+    Animated.timing(enter, { toValue: 1, duration: 380, easing: easeOutSoft, useNativeDriver: true }).start();
+  }, [enter, recipe.id]);
+  const imageOpacity = enter.interpolate({ inputRange: [0, 0.42, 1], outputRange: [0, 1, 1], extrapolate: 'clamp' });
+  const imageScale = enter.interpolate({ inputRange: [0, 0.58, 1], outputRange: [1.055, 1, 1], extrapolate: 'clamp' });
+  const titleOpacity = enter.interpolate({ inputRange: [0.16, 0.5, 1], outputRange: [0, 1, 1], extrapolate: 'clamp' });
+  const titleY = enter.interpolate({ inputRange: [0.16, 0.5, 1], outputRange: [5, 0, 0], extrapolate: 'clamp' });
+  const metaOpacity = enter.interpolate({ inputRange: [0.3, 0.66, 1], outputRange: [0, 1, 1], extrapolate: 'clamp' });
+  const metaY = enter.interpolate({ inputRange: [0.3, 0.66, 1], outputRange: [5, 0, 0], extrapolate: 'clamp' });
+  const kcalOpacity = enter.interpolate({ inputRange: [0.44, 0.82, 1], outputRange: [0, 1, 1], extrapolate: 'clamp' });
+  const kcalY = enter.interpolate({ inputRange: [0.44, 0.82, 1], outputRange: [4, 0, 0], extrapolate: 'clamp' });
   const open = () => {
     if (quickReport) { onReport?.(recipe); return; }
     const node = imgRef.current;
     if (node?.measureInWindow) {
       node.measureInWindow((x: number, y: number, w: number, h: number) => {
-        onOpen(recipe, w > 0 && h > 0 ? { x, y, width: w, height: h, thumb: single ? 420 : 260 } : undefined);
+        onOpen(recipe, w > 0 && h > 0 ? { x, y, width: w, height: h, thumb: single ? 420 : 190 } : undefined);
       });
     } else {
       onOpen(recipe);
@@ -1310,15 +1325,19 @@ const RecipeTile = React.memo(function RecipeTile({
       style={({ pressed }) => [{ width: cardWidth ?? '100%' }, pressed && { opacity: 0.85 }]}
     >
       <GlassCard pad={0} radius={20} style={{ overflow: 'hidden', height: single ? undefined : 196 }}>
-        <View ref={imgRef} collapsable={false} style={{ height: single ? 150 : 106, width: '100%' }}>
-          <RecipeImage uri={recipe.imageUrl} thumbWidth={single ? 420 : 260} style={{ height: '100%', width: '100%' }} />
-        </View>
+        <Animated.View
+          ref={imgRef as any}
+          collapsable={false}
+          style={{ height: single ? 150 : 106, width: '100%', opacity: imageOpacity, transform: [{ scale: imageScale }] }}
+        >
+          <RecipeImage uri={recipe.imageUrl} thumbWidth={single ? 420 : 190} style={{ height: '100%', width: '100%' }} />
+        </Animated.View>
         <View style={{ flex: 1, padding: 11, justifyContent: 'space-between' }}>
-          <Text numberOfLines={2} style={{ fontSize: 14.5, fontWeight: '700', color: colors.textPrimary, lineHeight: 19 }}>
+          <Animated.Text numberOfLines={2} style={{ fontSize: 14.5, fontWeight: '700', color: colors.textPrimary, lineHeight: 19, opacity: titleOpacity, transform: [{ translateY: titleY }] }}>
             {title ?? recipe.title}
-          </Text>
+          </Animated.Text>
           <View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Animated.View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, opacity: metaOpacity, transform: [{ translateY: metaY }] }}>
               <Clock3 size={12} color={colors.textSecondary} strokeWidth={2} />
               <Text style={{ fontSize: 11, color: colors.textSecondary }}>
                 {(Number(recipe.prepTime) || 0) + (Number(recipe.cookTime) || 0)} min
@@ -1326,10 +1345,10 @@ const RecipeTile = React.memo(function RecipeTile({
               <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: diff.bg }}>
                 <Text style={{ fontSize: 10, fontWeight: '700', color: diff.fg }}>{difficultyLabel(recipe.difficulty)}</Text>
               </View>
-            </View>
-            <Text numberOfLines={1} style={{ fontSize: 11, color: colors.accentInk, fontWeight: '600', marginTop: 5 }}>
+            </Animated.View>
+            <Animated.Text numberOfLines={1} style={{ fontSize: 11, color: colors.accentInk, fontWeight: '600', marginTop: 5, opacity: kcalOpacity, transform: [{ translateY: kcalY }] }}>
               {recipe.calories != null ? `${recipe.calories} kcal` : ' '}
-            </Text>
+            </Animated.Text>
           </View>
         </View>
       </GlassCard>

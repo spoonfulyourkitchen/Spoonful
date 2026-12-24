@@ -67,6 +67,7 @@ export function RecipeDetailScreen({ route, navigation }: any) {
   const savedListRaw = useQuery(api.savedRecipes.list);
   const savedList = applyJournalToRows('saved', savedListRaw as any[] | undefined) as any[] | undefined;
   const collections = useQuery(api.collections.list) as any[] | undefined;
+  const shoppingRows = useQuery(api.shoppingList.list) as any[] | undefined;
   const myShares = useQuery((api.sharing as any).myShares) as any[] | undefined;
   const saveRecipe = useMutation(api.savedRecipes.save);
   const removeSaved = useMutation(api.savedRecipes.remove);
@@ -76,7 +77,15 @@ export function RecipeDetailScreen({ route, navigation }: any) {
   const translateRecipe = useAction(api.translate.translateRecipe);
   const [translated, setTranslated] = useState<any>(() => getRecipeTranslation(recipeKey, lang));
   const addToListRef = useRef(false);
-  const [cartActive, setCartActive] = useState(false);
+  const [cartLocal, setCartLocal] = useState(false);
+  // Once this recipe is on the shopping list the cart button stays filled,
+  // like the tracker button. It also derives from the saved list itself, so it
+  // is still filled after leaving and reopening the recipe.
+  const cartTitleKey = String(recipe?.title ?? '').trim().toLowerCase();
+  const cartOnServer = !!cartTitleKey && (shoppingRows ?? []).some(
+    (row: any) => String(row?.recipeTitle ?? '').trim().toLowerCase() === cartTitleKey,
+  );
+  const cartActive = cartLocal || cartOnServer;
 
   useEffect(() => {
     let alive = true;
@@ -435,22 +444,26 @@ export function RecipeDetailScreen({ route, navigation }: any) {
 
   const addIngredientsToList = async () => {
     if (!recipe || addToListRef.current) return;
+    if (cartActive) {
+      showNotice({ title: t('shr.added'), body: recipe.title, tone: 'success' });
+      return;
+    }
     const names = recipeLines(translated?.ingredients?.length ? translated.ingredients : recipe.ingredients);
     if (names.length === 0) {
       Alert.alert(t('s.xNothingToAdd'), tr2('Dieses Rezept hat keine Zutatenliste.', 'This recipe has no listed ingredients.', lang));
       return;
     }
     addToListRef.current = true;
-    setCartActive(true);
+    setCartLocal(true);
     // Direct feedback, no waiting state on the button.
     showNotice({ title: t('shr.added'), body: recipe.title, tone: 'success' });
     try {
       await addToShopping({ items: names.map((name) => ({ name, recipeKey, recipeTitle: recipe.title })) });
     } catch (e) {
+      setCartLocal(false);
       Alert.alert(t('s.xCouldNotAdd'), e instanceof Error ? e.message : t('common.tryAgain'));
     } finally {
       addToListRef.current = false;
-      setCartActive(false);
     }
   };
 
@@ -605,7 +618,7 @@ export function RecipeDetailScreen({ route, navigation }: any) {
       >
         <View style={{ height: HERO_H }}>
           <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: heroShown ? 1 : 0 }}>
-            <RecipeImage uri={recipe.imageUrl} onLoad={onHeroLoaded} style={{ width: '100%', height: HERO_H }} />
+            <RecipeImage uri={recipe.imageUrl} thumbWidth={500} onLoad={onHeroLoaded} style={{ width: '100%', height: HERO_H }} />
             {recipe.imageCredit ? (
               <View
                 pointerEvents="none"

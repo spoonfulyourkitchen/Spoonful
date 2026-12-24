@@ -1,11 +1,14 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Image, LayoutChangeEvent, Platform, StyleProp, View, ViewStyle } from 'react-native';
 
-
-import React, { useEffect, useMemo, useState } from 'react';
-import { Image, LayoutChangeEvent, StyleProp, View, ViewStyle } from 'react-native';
-
-import { imageSource, isThumbUrl } from '../lib/image-url';
+import { imageSource, isThumbUrl, tinyUrl } from '../lib/image-url';
 import { clampCrop, getCrop, isCropDefault, type PhotoCrop } from '../lib/photo-crop';
 
+/**
+ * Photo with an instant blurred preview: a tiny copy (about 1 kB) paints right
+ * away, the real thumbnail fades in on top once it is decoded. No skeleton, no
+ * empty card while the network works.
+ */
 export function CroppedImage({
   uri,
   source,
@@ -18,24 +21,22 @@ export function CroppedImage({
   cropVersion = 0,
 }: {
   uri?: string | null;
-  
   source?: any;
   style?: StyleProp<ViewStyle>;
   imageStyle?: object;
   resizeMode?: 'cover' | 'contain' | 'stretch' | 'center';
   onError?: () => void;
   onLoad?: () => void;
-  
-
   thumbWidth?: number;
   cropVersion?: number;
 }) {
   const [crop, setCropState] = useState<PhotoCrop | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [tryOriginal, setTryOriginal] = useState(false);
-  
-
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const fade = useRef(new Animated.Value(0)).current;
+  const loadedRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -67,24 +68,37 @@ export function CroppedImage({
     };
   }, [uri, cropVersion]);
 
-  
-
   const onImageLoad = (event: any) => {
     const src = event?.nativeEvent?.source;
     if (src?.width > 0 && src?.height > 0) {
       setImgSize((prev) => (prev && prev.w === src.width && prev.h === src.height ? prev : { w: src.width, h: src.height }));
     }
-    onLoad?.();
+    if (!loadedRef.current) {
+      loadedRef.current = true;
+      setLoaded(true);
+      fade.setValue(0);
+      Animated.timing(fade, {
+        toValue: 1,
+        duration: 170,
+        useNativeDriver: Platform.OS !== 'web',
+      }).start();
+      onLoad?.();
+    }
   };
 
   useEffect(() => {
+    loadedRef.current = false;
+    setLoaded(false);
     setTryOriginal(false);
-  }, [uri, thumbWidth]);
+    fade.setValue(0);
+  }, [uri, thumbWidth, fade]);
 
   const pictureSource = useMemo(
     () => source ?? imageSource(uri, thumbWidth, tryOriginal),
     [source, uri, thumbWidth, tryOriginal],
   );
+  const tiny = useMemo(() => (!source && thumbWidth && !tryOriginal ? tinyUrl(uri) : undefined), [source, thumbWidth, tryOriginal, uri]);
+  const tinyShown = !!tiny && !loaded;
 
   const onLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
@@ -101,8 +115,6 @@ export function CroppedImage({
 
   const active = crop && !isCropDefault(crop) && size.w > 0 && size.h > 0;
   const c = active ? clampCrop(crop as PhotoCrop) : null;
-
-  
 
   const known = crop && crop.iw && crop.ih && crop.iw > 0 && crop.ih > 0
     ? { w: crop.iw, h: crop.ih }
@@ -138,13 +150,23 @@ export function CroppedImage({
             style={{ position: 'absolute', left: view.left, top: view.top, width: view.width, height: view.height }}
           />
         ) : (
-          <Image
-            source={pictureSource}
-            resizeMode={resizeMode}
-            onError={handleError}
-            onLoad={onImageLoad}
-            style={[{ width: '100%', height: '100%' }, imageStyle]}
-          />
+          <>
+            {tinyShown ? (
+              <Image
+                source={{ uri: tiny as string }}
+                resizeMode="cover"
+                blurRadius={16}
+                style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', transform: [{ scale: 1.18 }] }}
+              />
+            ) : null}
+            <Animated.Image
+              source={pictureSource}
+              resizeMode={resizeMode}
+              onError={handleError}
+              onLoad={onImageLoad}
+              style={[{ width: '100%', height: '100%', opacity: fade }, imageStyle]}
+            />
+          </>
         )
       ) : null}
     </View>
@@ -155,4 +177,3 @@ export const croppedImageUsesThumb = (uri?: string | null, thumbWidth?: number) 
   !!thumbWidth && isThumbUrl(imageSource(uri, thumbWidth)?.uri);
 
 export default CroppedImage;
-

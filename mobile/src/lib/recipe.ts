@@ -1,4 +1,5 @@
-import { translate } from './i18n';
+import { getStoredLanguage, translate } from './i18n';
+import { tr2 } from './hardcoded-l10n';
 
 export type LibraryRecipe = {
   id: string;
@@ -12,6 +13,7 @@ export type LibraryRecipe = {
   dietaryRestrictions: string[];
   mealType?: string;
   imageUrl?: string;
+  imageCredit?: string;
   difficulty: 'easy' | 'medium' | 'hard';
   calories?: number;
   protein?: number;
@@ -39,12 +41,17 @@ const DIET_KEYS: Record<string, string> = {
   kosher: 'onb.kosher',
   'gluten-free': 'onb.glutenFree',
   'dairy-free': 'onb.lactoseFree',
+  'lactose-free': 'onb.lactoseFree',
 };
 
 export function formatDiet(tag: string): string {
   const key = tag.replace(/_/g, '-').toLowerCase();
   const mapped = DIET_KEYS[key];
-  return mapped ? translate(mapped) : key;
+  if (mapped) return translate(mapped);
+  if (key === 'high-protein') return tr2('Proteinreich', 'High protein', getStoredLanguage());
+  if (key === 'low-carb') return 'Low Carb';
+  if (key === 'nut-free') return tr2('Nussfrei', 'Nut-free', getStoredLanguage());
+  return key;
 }
 
 export function totalMinutes(recipe: Pick<LibraryRecipe, 'prepTime' | 'cookTime'>): number {

@@ -49,12 +49,14 @@ function useNotice(): Notice | null {
   return notice;
 }
 
-const AUTO_HIDE_MS = 3000;
-const AUTO_HIDE_ACTION_MS = 5200;
+const AUTO_HIDE_MS = 3200;
+const AUTO_HIDE_ACTION_MS = 5600;
+const ROSE = '#e11d48';
 
 /**
- * One toast for the whole app. Clean card at the top centre, never clipped,
- * readable in every theme, with a short spring in and a soft slide out.
+ * One toast for the whole app. A bold inverted card at the top centre with a
+ * tone icon tile, big title, body text, capsule action buttons and a thin
+ * timer bar. Short spring in, soft slide out, swipe up or X closes.
  */
 export function AppNoticeHost() {
   const notice = useNotice();
@@ -63,7 +65,9 @@ export function AppNoticeHost() {
   const shownRef = useRef<Notice | null>(null);
   const enter = useRef(new Animated.Value(0)).current;
   const drag = useRef(new Animated.Value(0)).current;
+  const timerBar = useRef(new Animated.Value(1)).current;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [timerOn, setTimerOn] = useState(false);
 
   const pan = useRef(
     PanResponder.create({
@@ -89,6 +93,7 @@ export function AppNoticeHost() {
       clearTimeout(timer.current);
       timer.current = null;
     }
+    timerBar.stopAnimation();
     if (notice) {
       shownRef.current = notice;
       setShown(notice);
@@ -98,23 +103,36 @@ export function AppNoticeHost() {
       enter.setValue(0);
       Animated.spring(enter, {
         toValue: 1,
-        damping: 17,
-        stiffness: 250,
-        mass: 0.75,
+        damping: 16,
+        stiffness: 240,
+        mass: 0.8,
         useNativeDriver: true,
       }).start();
       const hasActions = !!notice.actions?.length;
-      if (notice.tone !== 'error' || hasActions) {
+      // Errors always stay until dismissed, even when they carry action pills.
+      const autoHide = notice.tone !== 'error';
+      if (autoHide) {
         const ms = notice.duration ?? (hasActions ? AUTO_HIDE_ACTION_MS : AUTO_HIDE_MS);
+        timerBar.setValue(1);
+        setTimerOn(true);
+        Animated.timing(timerBar, {
+          toValue: 0,
+          duration: ms,
+          easing: Easing.linear,
+          useNativeDriver: false,
+        }).start();
         timer.current = setTimeout(() => {
           timer.current = null;
           dismissNotice();
         }, ms);
+      } else {
+        setTimerOn(false);
       }
     } else if (shownRef.current) {
+      setTimerOn(false);
       Animated.timing(enter, {
         toValue: 0,
-        duration: 190,
+        duration: 200,
         easing: Easing.in(Easing.quad),
         useNativeDriver: true,
       }).start(({ finished }) => {
@@ -131,22 +149,24 @@ export function AppNoticeHost() {
         timer.current = null;
       }
     };
-  }, [notice, enter, drag]);
+  }, [notice, enter, drag, timerBar]);
 
   if (!shown) return null;
 
   const tone = shown.tone ?? 'info';
-  const bg = colors.textPrimary;
-  const fg = readableText(bg);
-  const iconColor = tone === 'error' ? (colors.dark ? '#9f1239' : '#fecdd3') : fg;
+  const toneColor = tone === 'error' ? ROSE : colors.accent;
+  const bg = colors.dark ? '#f8f3ea' : '#1d1815';
+  const fg = colors.dark ? '#1c1917' : '#fdf9f3';
   const Icon = tone === 'error' ? AlertTriangle : tone === 'success' ? Check : Info;
   const actions = shown.actions ?? [];
 
   const translateY = Animated.add(
-    enter.interpolate({ inputRange: [0, 1], outputRange: [-28, 0] }),
+    enter.interpolate({ inputRange: [0, 1], outputRange: [-84, 0] }),
     drag,
   );
-  const scale = enter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] });
+  const scale = enter.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] });
+  const opacity = enter.interpolate({ inputRange: [0, 1], outputRange: [0, 1] });
+  const barWidth = timerBar.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
 
   return (
     <Animated.View
@@ -157,18 +177,18 @@ export function AppNoticeHost() {
         left: 0,
         right: 0,
         top: insets.top + 10,
-        zIndex: 5000,
-        elevation: 5000,
+        zIndex: 6000,
+        elevation: 6000,
         alignItems: 'center',
-        paddingHorizontal: 58,
+        paddingHorizontal: 12,
       }}
     >
       <Animated.View
         pointerEvents="box-none"
         style={{
           width: '100%',
-          maxWidth: 430,
-          opacity: enter,
+          maxWidth: 440,
+          opacity,
           transform: [{ translateY }, { scale }],
         }}
       >
@@ -176,96 +196,111 @@ export function AppNoticeHost() {
           {...pan.panHandlers}
           accessibilityRole="alert"
           style={{
-            flexDirection: 'row',
-            alignItems: 'flex-start',
-            gap: 10,
-            borderRadius: 18,
+            borderRadius: 26,
             backgroundColor: bg,
             borderWidth: 1,
             borderColor: rgbaHelper(fg, 0.08),
-            paddingLeft: 12,
-            paddingRight: 8,
-            paddingVertical: 11,
+            overflow: 'hidden',
             shadowColor: '#000000',
-            shadowOpacity: 0.22,
-            shadowRadius: 20,
-            shadowOffset: { width: 0, height: 10 },
-            elevation: 12,
+            shadowOpacity: 0.3,
+            shadowRadius: 28,
+            shadowOffset: { width: 0, height: 14 },
+            elevation: 18,
           }}
         >
-          <View
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 14,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: rgbaHelper(fg, 0.14),
-              marginTop: 1,
-            }}
-          >
-            <Icon size={16} color={iconColor} strokeWidth={2.6} />
-          </View>
-
-          <View style={{ flex: 1, paddingTop: 1 }}>
-            <Text
-              numberOfLines={2}
-              style={{ fontSize: 14, lineHeight: 19, fontWeight: '800', color: fg }}
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingLeft: 14, paddingRight: 10, paddingTop: 14, paddingBottom: 14 }}>
+            <View
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 14,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: toneColor,
+                shadowColor: toneColor,
+                shadowOpacity: 0.35,
+                shadowRadius: 10,
+                shadowOffset: { width: 0, height: 4 },
+              }}
             >
-              {shown.title}
-            </Text>
-            {shown.body ? (
+              <Icon size={21} color={readableText(toneColor)} strokeWidth={2.8} />
+            </View>
+
+            <View style={{ flex: 1, paddingTop: 1 }}>
               <Text
-                numberOfLines={3}
-                style={{ marginTop: 2, fontSize: 12.5, lineHeight: 17.5, color: rgbaHelper(fg, 0.78) }}
+                numberOfLines={2}
+                style={{ fontSize: 15.5, lineHeight: 20, fontWeight: '800', color: fg, letterSpacing: -0.1 }}
               >
-                {shown.body}
+                {shown.title}
               </Text>
-            ) : null}
-            {actions.length ? (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-                {actions.map((action, i) => (
-                  <Pressable
-                    key={`${action.label}-${i}`}
-                    onPress={() => {
-                      dismissNotice();
-                      action.onPress?.();
-                    }}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [
-                      {
-                        borderRadius: 999,
-                        paddingHorizontal: 12,
-                        paddingVertical: 6,
-                        backgroundColor: rgbaHelper(fg, 0.16),
-                        opacity: pressed ? 0.7 : 1,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: '800',
-                        color: action.variant === 'danger' ? iconColor : fg,
-                      }}
-                    >
-                      {action.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
+              {shown.body ? (
+                <Text
+                  numberOfLines={4}
+                  style={{ marginTop: 3, fontSize: 13, lineHeight: 18.5, color: rgbaHelper(fg, 0.76) }}
+                >
+                  {shown.body}
+                </Text>
+              ) : null}
+              {actions.length ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 11 }}>
+                  {actions.map((action, i) => {
+                    const primary = action.variant === 'dark' || action.variant === 'accent' || (!action.variant && i === 0);
+                    const danger = action.variant === 'danger';
+                    const pillBg = danger ? ROSE : primary ? fg : rgbaHelper(fg, 0.13);
+                    const pillFg = danger ? readableText(ROSE) : primary ? bg : rgbaHelper(fg, 0.9);
+                    return (
+                      <Pressable
+                        key={`${action.label}-${i}`}
+                        onPress={() => {
+                          dismissNotice();
+                          action.onPress?.();
+                        }}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        style={({ pressed }) => [
+                          {
+                            borderRadius: 999,
+                            paddingHorizontal: 16,
+                            paddingVertical: 9,
+                            backgroundColor: pillBg,
+                            opacity: pressed ? 0.75 : 1,
+                            transform: pressed ? [{ scale: 0.97 }] : undefined,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 13.5, fontWeight: '800', color: pillFg }}>
+                          {action.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </View>
+
+            <Pressable
+              onPress={dismissNotice}
+              hitSlop={10}
+              accessibilityRole="button"
+              style={({ pressed }) => [{
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: rgbaHelper(fg, 0.1),
+                opacity: pressed ? 0.65 : 1,
+              }]}
+            >
+              <X size={15} color={rgbaHelper(fg, 0.72)} strokeWidth={2.6} />
+            </Pressable>
           </View>
 
-          <Pressable
-            onPress={dismissNotice}
-            hitSlop={10}
-            accessibilityRole="button"
-            style={({ pressed }) => [{ padding: 4, opacity: pressed ? 0.6 : 1 }]}
-          >
-            <X size={15} color={rgbaHelper(fg, 0.68)} />
-          </Pressable>
+          {timerOn ? (
+            <View style={{ height: 3, backgroundColor: rgbaHelper(fg, 0.1) }}>
+              <Animated.View style={{ height: '100%', width: barWidth, backgroundColor: toneColor, borderRadius: 2 }} />
+            </View>
+          ) : null}
         </View>
       </Animated.View>
     </Animated.View>

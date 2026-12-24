@@ -237,6 +237,8 @@ function RootNavigator() {
       }
       return;
     }
+    // Only an explicit sign-out clears the cache. A failed/empty session check
+    // while offline must keep opening the app with cached data.
     if (event === 'SIGNED_OUT') {
       setCachedSession(false);
       void AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
@@ -250,7 +252,10 @@ function RootNavigator() {
     return () => clearTimeout(timer);
   }, [isLoading]);
 
-  if (!themeLoaded || !sessionHydrated || (isLoading && !authWaitOver)) {
+  if (!themeLoaded || !sessionHydrated) return <Splash />;
+  // A known session opens the app right away (cached last tab, cached lists)
+  // while Supabase confirms the login in the background.
+  if (isLoading && !cachedSession && localTestStage !== 'active' && !authWaitOver) {
     return <Splash />;
   }
 

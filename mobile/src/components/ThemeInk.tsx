@@ -3,22 +3,21 @@ import { AccessibilityInfo } from 'react-native';
 import { applyTheme, getThemeId, themeById } from '../theme';
 
 /**
- * Ink-wipe theme change (~2 s).
+ * Ink-wipe theme change (~1.4 s).
  *
  * On the web the current page is frozen as a snapshot layer on top of the
  * live app. The new theme is applied right away underneath, then the old
- * snapshot is swept away by a soft ink front that grows from the tapped card.
- * Background, cards, buttons and accents therefore switch to the new theme
- * exactly when the ink front reaches them. The soft, wide gradient makes the
- * colour flow visible as ink running over the page.
+ * snapshot is swept away by an ink front that grows from the tapped card.
+ * The front is an organic, wobbly blob with a few leading droplets — crisp
+ * edge, no blur, no perfect circle — so the colour change reads like real ink
+ * running over the page.
  *
  * On native (or with reduced motion) the theme switches cleanly in one step.
  */
 
-const INK_MS = 1950;
-const FEATHER = 150;
+const INK_MS = 1400;
 /** Extra radius past the farthest screen corner so the ink fully clears. */
-const CLEAR_MARGIN = 90;
+const CLEAR_MARGIN = 140;
 
 type InkRequest = { key: number; targetId: string; x: number; y: number };
 
@@ -57,9 +56,78 @@ function easeInk(t: number): number {
   return 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, t)));
 }
 
+function supportsEvenOddClip(win: any): boolean {
+  try {
+    const Css = win?.CSS;
+    return !!Css?.supports?.('clip-path', 'path(evenodd, "M0 0L1 0L1 1Z")');
+  } catch {
+    return false;
+  }
+}
+
+/** Organic ink blob: wobbly edge, slow flowing lobes and a few soft fingers. */
+function inkBlob(cx: number, cy: number, R: number, t: number): string {
+  if (R <= 0.5) return '';
+  const N = 88;
+  let d = '';
+  const flow = t * 2.2;
+  for (let i = 0; i < N; i += 1) {
+    const th = (i / N) * Math.PI * 2;
+    const wobble =
+      0.075 * Math.sin(3 * th + 1.1 + flow * 0.65) +
+      0.045 * Math.sin(5 * th - 0.6 - flow * 0.9) +
+      0.028 * Math.sin(8 * th + 2.3 + flow * 1.15) +
+      0.014 * Math.sin(13 * th + 0.4 - flow * 1.4);
+    const finger = Math.pow(Math.max(0, Math.sin(4 * th + 0.9 + flow * 1.15)), 9) * 0.115;
+    const r = R * (1 + wobble + finger);
+    const x = cx + Math.cos(th) * r * 1.035;
+    const y = cy + Math.sin(th) * r * 0.965;
+    d += `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+  }
+  return `${d}Z`;
+}
+
+function inkDroplet(x: number, y: number, r: number, seed: number): string {
+  if (r <= 0.6) return '';
+  const N = 14;
+  let d = '';
+  for (let i = 0; i < N; i += 1) {
+    const th = (i / N) * Math.PI * 2;
+    const rr = r * (1 + 0.16 * Math.sin(3 * th + seed) + 0.09 * Math.sin(5 * th - seed * 1.7));
+    d += `${i === 0 ? 'M' : 'L'}${(x + Math.cos(th) * rr).toFixed(1)} ${(y + Math.sin(th) * rr).toFixed(1)}`;
+  }
+  return `${d}Z`;
+}
+
+/** Leading ink droplets that travel just ahead of the main front. */
+function inkDroplets(cx: number, cy: number, R: number, t: number, vw: number, vh: number): string {
+  if (R < 26 || t > 0.94) return '';
+  const specs = [
+    { a: 0.55, s: 2.1, k: 0.042, drift: 0.38 },
+    { a: 2.05, s: 3.7, k: 0.028, drift: 0.47 },
+    { a: 3.35, s: 1.3, k: 0.036, drift: 0.41 },
+    { a: 4.75, s: 4.4, k: 0.024, drift: 0.5 },
+    { a: 5.7, s: 0.8, k: 0.03, drift: 0.44 },
+  ];
+  let d = '';
+  for (const sp of specs) {
+    const angle = sp.a + t * sp.drift;
+    const dist = R * (1.1 + sp.k * 2.4);
+    const rad = Math.min(46, R * sp.k);
+    const x = cx + Math.cos(angle) * dist;
+    const y = cy + Math.sin(angle) * dist;
+    if (x < -rad || y < -rad || x > vw + rad || y > vh + rad) continue;
+    d += inkDroplet(x, y, rad, sp.s + t * 1.2);
+  }
+  return d;
+}
+
 export function ThemeInkHost() {
   const [req, setReq] = useState<InkRequest | null>(null);
   const [reduceMotion, setReduceMotion] = useState(readReducedMotionSync);
+  // Every request is handled once; later reduce-motion changes must not replay
+  // the last ink wipe or re-apply an old target theme.
+  const handledRef = useRef(0);
 
   useEffect(() => {
     listener = (next) => setReq(next);
@@ -100,8 +168,9 @@ export function ThemeInkHost() {
   }, []);
 
   useEffect(() => {
-    if (!req) return;
+    if (!req || handledRef.current === req.key) return;
     const { targetId, x, y } = req;
+    handledRef.current = req.key;
     const doc = (globalThis as any).document;
     const root: HTMLElement | null = doc?.getElementById ? doc.getElementById('root') : null;
     const win: any = (globalThis as any).window;
@@ -168,16 +237,16 @@ export function ThemeInkHost() {
 
     const vw = Number(win.innerWidth) || 1000;
     const vh = Number(win.innerHeight) || 1000;
-    const maxR =
-      Math.max(
-        Math.hypot(x, y),
-        Math.hypot(vw - x, y),
-        Math.hypot(x, vh - y),
-        Math.hypot(vw - x, vh - y),
-        1,
-      ) +
-      FEATHER +
-      CLEAR_MARGIN;
+    const farthest = Math.max(
+      Math.hypot(x, y),
+      Math.hypot(vw - x, y),
+      Math.hypot(x, vh - y),
+      Math.hypot(vw - x, vh - y),
+      1,
+    );
+    const maxR = farthest * 1.32 + CLEAR_MARGIN;
+    const evenOdd = supportsEvenOddClip(win);
+    const outer = `M0 0H${vw}V${vh}H0Z`;
 
     const now = () => (win.performance?.now ? win.performance.now() : Date.now());
     const start = now();
@@ -200,17 +269,22 @@ export function ThemeInkHost() {
       if (cancelled) return;
       const t = Math.min(1, (now() - start) / INK_MS);
       const r = maxR * easeInk(t);
-      // Wide, multi-stop feather: clear behind the front, soft ink gradient at
-      // the edge so the colour flow reads as ink running over the page.
-      const mask =
-        `radial-gradient(circle at ${x}px ${y}px,` +
-        ` rgba(0,0,0,0) ${Math.max(0, r - FEATHER)}px,` +
-        ` rgba(0,0,0,0.18) ${Math.max(0, r - FEATHER * 0.62)}px,` +
-        ` rgba(0,0,0,0.52) ${Math.max(0, r - FEATHER * 0.3)}px,` +
-        ` rgba(0,0,0,0.86) ${r}px,` +
-        ` rgb(0,0,0) ${r + FEATHER * 0.5}px)`;
-      clone.style.setProperty('-webkit-mask-image', mask);
-      clone.style.setProperty('mask-image', mask);
+      if (evenOdd) {
+        const blob = inkBlob(x, y, r, t);
+        const drops = inkDroplets(x, y, r, t, vw, vh);
+        // Even-odd: the outer rectangle is kept, the ink blobs are cut out,
+        // so the new theme shows through the organic ink shape.
+        clone.style.setProperty('clip-path', `path(evenodd, "${outer}${blob}${drops}")`);
+        clone.style.setProperty('-webkit-clip-path', `path(evenodd, "${outer}${blob}${drops}")`);
+      } else {
+        // Hard-edged fallback (no blur) for browsers without even-odd path().
+        const mask =
+          `radial-gradient(circle at ${x}px ${y}px,` +
+          ` rgba(0,0,0,0) ${Math.max(0, r - 1)}px,` +
+          ` rgb(0,0,0) ${r}px)`;
+        clone.style.setProperty('-webkit-mask-image', mask);
+        clone.style.setProperty('mask-image', mask);
+      }
       if (t < 1) {
         raf = win.requestAnimationFrame(frame);
       } else {

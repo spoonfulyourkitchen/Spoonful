@@ -49,16 +49,9 @@ export function RevealItem({
     outputRange: [0, 1, 1],
     extrapolate: 'clamp',
   });
-  const translateY = anim.interpolate({
-    inputRange: [start, end, 1],
-    outputRange: [8, 0, 0],
-    extrapolate: 'clamp',
-  });
-  return (
-    <Animated.View style={[style, { opacity, transform: [{ translateY }] }]}>
-      {children}
-    </Animated.View>
-  );
+  // Fade in place only: sliders and chip rows must never slide or bounce while
+  // the head is pulled (that felt unclean on the phone).
+  return <Animated.View style={[style, { opacity }]}>{children}</Animated.View>;
 }
 
 export function HeroChip({
@@ -126,6 +119,7 @@ export function ExpandableHero({
   groups = [],
   onOpenAll,
   openAllLabel,
+  openAllCount,
   hintLabel,
   style,
   paddingBottom = 16,
@@ -141,6 +135,7 @@ export function ExpandableHero({
   groups?: HeroGroup[];
   onOpenAll?: () => void;
   openAllLabel?: string;
+  openAllCount?: number;
   hintLabel?: string;
   style?: StyleProp<ViewStyle>;
   paddingBottom?: number;
@@ -315,6 +310,10 @@ export function ExpandableHero({
   return (
     <View
       {...pan.panHandlers}
+      // Must stay a prop, not a style entry: webapp/src/web/glue.ts
+      // (guardPullToRefresh) looks for [data-pull-head="1"] on the DOM node.
+      // React Native Web hyphenates the camelCase key to data-pull-head.
+      {...({ dataSet: { pullHead: '1' } } as any)}
       style={[
         {
           marginHorizontal: -18,
@@ -471,6 +470,11 @@ export function ExpandableHero({
             >
               <SlidersHorizontal size={13} color={fg} strokeWidth={2.3} />
               <Text style={{ fontSize: 11.5, fontWeight: '800', color: fg }}>{openAllLabel}</Text>
+              {openAllCount ? (
+                <View style={{ minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: fg }}>
+                  <Text style={{ fontSize: 10.5, fontWeight: '900', color: colors.darkButton }}>{openAllCount}</Text>
+                </View>
+              ) : null}
             </Pressable>
           ) : null}
         </View>
