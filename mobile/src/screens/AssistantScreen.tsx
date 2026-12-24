@@ -14,7 +14,7 @@ import {
   View,
 } from 'react-native';
 
-import { Check, ChefHat, ChevronRight, Clock3, Dumbbell, Leaf, Minus, Plus, Send, Sparkles, Sprout, Trash2, Video, WheatOff, X } from 'lucide-react-native';
+import { Check, ChefHat, ChevronRight, Clock3, Dumbbell, Leaf, Link2, Minus, Plus, Send, Sparkles, Sprout, Trash2, Video, WheatOff, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAction, useMutation, useQuery } from '../lib/convex-auth';
@@ -118,6 +118,7 @@ export function AssistantScreen() {
   const [favoriteCuisines, setFavoriteCuisines] = useState<string[]>([]);
   
   const [videoUrl, setVideoUrl] = useState('');
+  const [videoFocus, setVideoFocus] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   
 
@@ -274,8 +275,6 @@ export function AssistantScreen() {
     videoActions.current.settle(2);
     void videoActions.current.runVideo(url);
   }, [sharedVideoUrl]);
-
-  const pageHint = { fontSize: 12, color: colors.textSecondary, marginBottom: 10 } as const;
 
   useEffect(() => {
     pageX.setValue(-pageRef.current * AW);
@@ -742,27 +741,68 @@ export function AssistantScreen() {
                 </View>
                 <View style={{ height: 1, backgroundColor: colors.cardBorder, marginHorizontal: 16 }} />
                 <View style={{ padding: 16, paddingTop: 14 }}>
-                  <View style={{ borderRadius: 16, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.surfaceMuted, paddingHorizontal: 10 }}>
-                    <TextField value={videoUrl} onChangeText={setVideoUrl} placeholder={t('s.videoUrlPh')} autoCapitalize="none" keyboardType="url" style={{ marginBottom: 0, marginTop: 8 }} inputStyle={{ backgroundColor: 'transparent' }} />
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                      height: 54,
+                      borderRadius: 16,
+                      borderWidth: 1.5,
+                      borderColor: videoFocus ? colors.accent : colors.cardBorder,
+                      backgroundColor: colors.surfaceMuted,
+                      paddingHorizontal: 14,
+                    }}
+                  >
+                    <Link2 size={18} color={videoFocus ? colors.accentInk : colors.textSecondary} strokeWidth={2.2} />
+                    <TextInput
+                      value={videoUrl}
+                      onChangeText={(v) => {
+                        setVideoUrl(v);
+                        if (videoFailed) setVideoFailed(false);
+                      }}
+                      onFocus={() => setVideoFocus(true)}
+                      onBlur={() => setVideoFocus(false)}
+                      placeholder={t('s.videoUrlPh')}
+                      placeholderTextColor={colors.textMuted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      keyboardType="url"
+                      returnKeyType="go"
+                      onSubmitEditing={() => {
+                        if (videoUrl.trim() && !busy) void runVideo();
+                      }}
+                      style={{
+                        flex: 1,
+                        height: '100%',
+                        paddingVertical: 0,
+                        fontSize: 15,
+                        color: colors.textPrimary,
+                        backgroundColor: 'transparent',
+                        outlineStyle: 'none',
+                      } as any}
+                    />
+                    {videoUrl ? (
+                      <Pressable
+                        onPress={() => {
+                          setVideoUrl('');
+                          setVideoFailed(false);
+                          setError(null);
+                        }}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel={tr2('Link löschen', 'Clear link', lang)}
+                        style={({ pressed }) => [{ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card, opacity: pressed ? 0.65 : 1 }]}
+                      >
+                        <X size={14} color={colors.textSecondary} strokeWidth={2.4} />
+                      </Pressable>
+                    ) : null}
                   </View>
                   {videoFailed ? (
                     <View style={{ marginTop: 10, borderRadius: 12, backgroundColor: colors.roseBg, paddingHorizontal: 12, paddingVertical: 9 }}>
                       <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.rose }}>{t('s.videoNoRecipe')}</Text>
                     </View>
-                  ) : (
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
-                      {[
-                        tr2('1 · Link einfügen', '1 · Paste link', lang),
-                        tr2('2 · Rezept erkennen', '2 · Detect recipe', lang),
-                        tr2('3 · Prüfen & speichern', '3 · Review & save', lang),
-                      ].map((step) => (
-                        <View key={step} style={{ borderRadius: 999, backgroundColor: colors.accentSoft, paddingHorizontal: 10, paddingVertical: 6 }}>
-                          <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.accentInk }}>{step}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                  <Text style={[pageHint, { marginTop: 12, marginBottom: 0 }]}>{tr2('Funktioniert mit Reels, Shorts und TikTok-Links.', 'Works with Reels, Shorts and TikTok links.', lang)}</Text>
+                  ) : null}
                 </View>
               </GlassCard>
             </Animated.View>

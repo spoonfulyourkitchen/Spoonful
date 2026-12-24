@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   RefreshControl,
@@ -70,6 +73,33 @@ type HouseholdTab = 'today' | 'tasks' | 'shop' | 'plan' | 'more';
 
 type ShopItem = { id: string; name: string; checked: boolean; recipeTitle?: string | null; shared?: boolean; at?: number };
 
+function isEditableEventTarget(e: any): boolean {
+  try {
+    const t = e?.target ?? e?.nativeEvent?.target;
+    if (!t || typeof t === 'string') return false;
+    const tag = String((t as any).tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || (t as any).isContentEditable === true;
+  } catch {
+    return false;
+  }
+}
+
+function textInputFocused(): boolean {
+  try {
+    const st: any = (TextInput as any).State;
+    if (st && typeof st.currentlyFocusedInput === 'function' && st.currentlyFocusedInput()) return true;
+  } catch {}
+  try {
+    const doc: any = (globalThis as any).document;
+    const ae: any = doc ? doc.activeElement : null;
+    if (ae) {
+      const tag = String(ae.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || ae.isContentEditable === true) return true;
+    }
+  } catch {}
+  return false;
+}
+
 export function HouseholdScreen() {
   const insets = useSafeAreaInsets();
   const { t, tn, lang } = useTranslation();
@@ -90,6 +120,75 @@ export function HouseholdScreen() {
   const addManyShopping = useMutation(api.shoppingList.addMany);
 
   const [tab, setTab] = useState<HouseholdTab>('today');
+  const tabKeys: HouseholdTab[] = ['today', 'tasks', 'shop', 'plan', 'more'];
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const tabKeysRef = useRef(tabKeys);
+  tabKeysRef.current = tabKeys;
+  const hasHouseholdRef = useRef(false);
+  const fade = useRef(new Animated.Value(1)).current;
+  const rise = useRef(new Animated.Value(0)).current;
+  const cardScale = useRef(new Animated.Value(1)).current;
+  const [tabBarW, setTabBarW] = useState(0);
+  const tabSlide = useRef(new Animated.Value(0)).current;
+  const tabIdx = tabKeys.indexOf(tab);
+  const SEG_GAP = 3;
+  const segW = tabBarW > 0 ? (tabBarW - 8 - SEG_GAP * 4) / 5 : 0;
+  useEffect(() => {
+    if (!segW) return;
+    // Sliding indicator: glides to the active page with a soft spring.
+    Animated.spring(tabSlide, {
+      toValue: tabIdx * (segW + SEG_GAP),
+      damping: 20,
+      stiffness: 210,
+      mass: 0.75,
+      useNativeDriver: true,
+    }).start();
+  }, [tabIdx, segW, tabSlide]);
+  // Page switch: short fade + rise + tiny scale settle, no sideways slide.
+  const enterPanel = (dir: number) => {
+    fade.setValue(0);
+    rise.setValue(dir >= 0 ? 12 : -10);
+    cardScale.setValue(0.985);
+    Animated.parallel([
+      Animated.timing(fade, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.spring(rise, { toValue: 0, damping: 22, stiffness: 210, mass: 0.8, useNativeDriver: true }),
+      Animated.spring(cardScale, { toValue: 1, damping: 22, stiffness: 210, mass: 0.8, useNativeDriver: true }),
+    ]).start();
+  };
+  const goTab = (next: HouseholdTab, dir: number) => {
+    if (next === tabRef.current) return;
+    tabRef.current = next;
+    setTab(next);
+    enterPanel(dir);
+  };
+  const goTabRef = useRef(goTab);
+  goTabRef.current = goTab;
+  const canPageSwipe = (e: any, g: any) => {
+    if (!hasHouseholdRef.current) return false;
+    // On web the event target tells whether the finger is on an input; native
+    // has no DOM target, so keep the focused-input guard only there.
+    if (Platform.OS === 'web' ? isEditableEventTarget(e) : textInputFocused()) return false;
+    return Math.abs(g.dx) >= 24 && Math.abs(g.dx) >= Math.abs(g.dy) * 1.8;
+  };
+  const pagePan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (e, g) => canPageSwipe(e, g),
+      onMoveShouldSetPanResponder: (e, g) => canPageSwipe(e, g),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: (_e, g) => {
+        const keys = tabKeysRef.current;
+        const idx = keys.indexOf(tabRef.current);
+        if (g.dx < -46 || g.vx < -0.45) {
+          const next = keys[Math.min(keys.length - 1, idx + 1)];
+          if (next) goTabRef.current(next, 1);
+        } else if (g.dx > 46 || g.vx > 0.45) {
+          const prev = keys[Math.max(0, idx - 1)];
+          if (prev) goTabRef.current(prev, -1);
+        }
+      },
+    }),
+  ).current;
   const [members, setMembers] = useState<HhMember[]>([]);
   const [tasks, setTasks] = useState<HhTask[]>([]);
   const [plan, setPlan] = useState<HhPlanEntry[]>([]);
@@ -156,6 +255,7 @@ export function HouseholdScreen() {
 
   const me = String(myProfile?.name || myProfile?.email || t('s.hhYou'));
   const hasHousehold = !!household;
+  hasHouseholdRef.current = hasHousehold;
   const myRole = members.find((m) => m.userId === myProfile?.id)?.householdRole;
   const isAdmin = myRole === 'admin';
 
@@ -629,8 +729,8 @@ export function HouseholdScreen() {
   const tabs: { key: HouseholdTab; label: string }[] = [
     { key: 'today', label: t('nav.overview') },
     { key: 'tasks', label: t('s.hhTasksSection') },
-    { key: 'shop', label: t('s.hhShopping') },
-    { key: 'plan', label: t('s.hhPlanSection') },
+    { key: 'shop', label: t('s.hhShoppingSection') },
+    { key: 'plan', label: lang === 'de' || lang === 'en' ? 'Plan' : t('s.hhPlanSection') },
     { key: 'more', label: t('nav.more') },
   ];
 
@@ -985,7 +1085,7 @@ export function HouseholdScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <ClipboardList size={15} color={colors.accentInk} />
             <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '800', color: colors.textPrimary }}>{t('s.hhTasksSection')}</Text>
-            <Pressable onPress={() => setTab('tasks')} hitSlop={6}>
+            <Pressable onPress={() => goTab('tasks', 1)} hitSlop={6}>
               <ArrowRight size={15} color={colors.textSecondary} />
             </Pressable>
           </View>
@@ -1007,7 +1107,7 @@ export function HouseholdScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <ShoppingCart size={15} color={colors.accentInk} />
             <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '800', color: colors.textPrimary }}>{openShop.length} {tn('s.hhShoppingOpen', openShop.length)}</Text>
-            <Pressable onPress={() => setTab('shop')} hitSlop={6}>
+            <Pressable onPress={() => goTab('shop', 1)} hitSlop={6}>
               <ArrowRight size={15} color={colors.textSecondary} />
             </Pressable>
           </View>
@@ -1130,10 +1230,11 @@ export function HouseholdScreen() {
       <ScrollView
         onScroll={tabScrollHandler}
         scrollEventThrottle={16}
-        contentContainerStyle={{ paddingBottom: 96 + insets.bottom }}
+        contentContainerStyle={{ paddingBottom: 96 + insets.bottom, flexGrow: 1 }}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} tintColor={colors.accent} />}
       >
+        <View {...(hasHousehold ? pagePan.panHandlers : {})} style={{ flexGrow: 1 }}>
         <View style={{ backgroundColor: colors.darkButton, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 22, borderBottomLeftRadius: 30, borderBottomRightRadius: 30 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <Text style={{ flex: 1, fontSize: 11, fontWeight: '900', letterSpacing: 1.1, textTransform: 'uppercase', color: mutedOn(colors.darkButton, colors.darkButtonText, 0.85) }}>
@@ -1208,31 +1309,87 @@ export function HouseholdScreen() {
         ) : null}
 
         {hasHousehold ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 18, gap: 8, paddingTop: 16 }}>
-            {tabs.map((entry) => (
-              <Pressable
-                key={entry.key}
-                onPress={() => setTab(entry.key)}
-                style={({ pressed }) => [{
-                  borderRadius: 999,
-                  paddingHorizontal: 15,
-                  paddingVertical: 9,
-                  backgroundColor: tab === entry.key ? colors.textPrimary : colors.surfaceMuted,
-                  opacity: pressed ? 0.85 : 1,
-                }]}
-              >
-                <Text style={{ fontSize: 12.5, fontWeight: '800', color: tab === entry.key ? colors.card : colors.textSecondary }}>{entry.label}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
+          <View
+            onLayout={(e) => {
+              const w = Math.round(e.nativeEvent.layout.width);
+              if (w > 0 && Math.abs(w - tabBarW) > 1) setTabBarW(w);
+            }}
+            accessibilityRole="tablist"
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              borderRadius: 18,
+              borderWidth: 1,
+              borderColor: colors.cardBorder,
+              backgroundColor: colors.surfaceMuted,
+              padding: 4,
+              marginHorizontal: 18,
+              marginTop: 16,
+            }}
+          >
+            {segW > 0 ? (
+              <Animated.View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  top: 4,
+                  bottom: 4,
+                  left: 4,
+                  width: segW,
+                  borderRadius: 14,
+                  backgroundColor: colors.card,
+                  borderWidth: 1,
+                  borderColor: colors.cardBorder,
+                  shadowColor: '#000000',
+                  shadowOpacity: 0.1,
+                  shadowRadius: 8,
+                  shadowOffset: { width: 0, height: 3 },
+                  elevation: 3,
+                  transform: [{ translateX: tabSlide }],
+                }}
+              />
+            ) : null}
+            {tabs.map((entry) => {
+              const active = tab === entry.key;
+              return (
+                <Pressable
+                  key={entry.key}
+                  onPress={() => goTab(entry.key, tabKeys.indexOf(entry.key) > tabIdx ? 1 : -1)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  style={({ pressed }) => [{
+                    flex: 1,
+                    marginHorizontal: SEG_GAP / 2,
+                    paddingVertical: 11,
+                    borderRadius: 14,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: pressed ? 0.75 : 1,
+                  }]}
+                >
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ fontSize: 10.5, fontWeight: active ? '800' : '700', color: active ? colors.textPrimary : colors.textSecondary }}>
+                    {entry.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         ) : null}
 
-        <View style={{ paddingHorizontal: 18, paddingTop: 14 }}>
+        <Animated.View
+          style={{
+            paddingHorizontal: 18,
+            paddingTop: 14,
+            opacity: fade,
+            transform: [{ translateY: rise }, { scale: cardScale }],
+          }}
+        >
           {household === undefined || (hasHousehold && !loaded) ? (
             <View style={{ paddingVertical: 40, alignItems: 'center' }}>
               <ActivityIndicator color={colors.accentInk} />
             </View>
           ) : !hasHousehold ? setupView : tab === 'today' ? todayView : tab === 'tasks' ? tasksView : tab === 'shop' ? shopView : tab === 'plan' ? planView : moreView}
+        </Animated.View>
         </View>
       </ScrollView>
 

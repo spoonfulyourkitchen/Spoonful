@@ -171,7 +171,9 @@ export function MyRecipesScreen() {
 
   const openEditor = () => {
     setAddOpen(false);
-    navigate('RecipeForm', {});
+    // Close the sheet first: navigating while the modal is still mounted can
+    // get swallowed on web, which left the user on "Meine Rezepte".
+    setTimeout(() => navigate('RecipeForm', {}), 100);
   };
 
   const openCollections = () => {

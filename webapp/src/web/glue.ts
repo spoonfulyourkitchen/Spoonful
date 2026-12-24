@@ -176,65 +176,40 @@ function keepDocumentTitle() {
 }
 
 /**
- * Blocks the browser's own pull-to-refresh while the finger pulls a
- * pull-down head at the very top. The non-passive touchmove listener must be
- * on document and registered before the gesture: a listener on the head
- * element alone lets Chromium start the scroll first, so touchmove becomes
- * non-cancelable, and a listener added during touchstart is not cancelable on
- * iOS Safari. Only a downward drag at scrollTop 0 is prevented; every other
- * touchmove returns at once and scrolls natively.
+ * Keeps a gesture that starts on a pull-down head with the head alone: while a
+ * finger is on the head, the page/list must not scroll. Opening the head must
+ * not move the list, and closing it (drag up) must not scroll the list either.
+ * Only touchmoves of a gesture that started inside [data-pull-head="1"] are
+ * prevented; every other gesture returns at once and scrolls natively.
+ * The non-passive touchmove listener must be on document and registered before
+ * the gesture: a listener on the head element alone lets Chromium start the
+ * scroll first, so touchmove becomes non-cancelable, and a listener added
+ * during touchstart is not cancelable on iOS Safari.
  */
 function guardPullToRefresh() {
-  let active = false;
-  let startX = 0;
-  let startY = 0;
-  let scroller: HTMLElement | null = null;
-  const findScroller = (node: HTMLElement | null): HTMLElement | null => {
-    let cur = node;
-    while (cur && cur !== document.body) {
-      const cs = getComputedStyle(cur);
-      if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && cur.scrollHeight > cur.clientHeight + 2) {
-        return cur;
-      }
-      cur = cur.parentElement;
-    }
-    return null;
-  };
+  let onHead = false;
   document.addEventListener(
     'touchstart',
     (event) => {
       if (event.touches.length !== 1) {
-        active = false;
+        onHead = false;
         return;
       }
       const el = event.target as HTMLElement | null;
-      active = !!(el && el.closest && el.closest('[data-pull-head="1"]'));
-      if (active) {
-        startX = event.touches[0].clientX;
-        startY = event.touches[0].clientY;
-        scroller = findScroller(el);
-      }
+      onHead = !!(el && el.closest && el.closest('[data-pull-head="1"]'));
     },
     { passive: true, capture: true },
   );
   document.addEventListener(
     'touchmove',
     (event) => {
-      if (!active || event.touches.length !== 1) return;
-      const t = event.touches[0];
-      const dy = t.clientY - startY;
-      const dx = t.clientX - startX;
-      // Only a downward drag at the very top is a head pull. Upward drags and
-      // drags while the list is scrolled stay with the page.
-      if (dy > 3 && dy > Math.abs(dx) * 1.05) {
-        const top = scroller ? scroller.scrollTop : window.scrollY || 0;
-        if (top <= 0 && event.cancelable) event.preventDefault();
-      }
+      if (!onHead || event.touches.length !== 1) return;
+      if (event.cancelable) event.preventDefault();
     },
     { passive: false, capture: true },
   );
   const stop = () => {
-    active = false;
+    onHead = false;
   };
   document.addEventListener('touchend', stop, { passive: true, capture: true });
   document.addEventListener('touchcancel', stop, { passive: true, capture: true });

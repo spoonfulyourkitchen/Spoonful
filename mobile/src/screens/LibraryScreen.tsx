@@ -109,9 +109,6 @@ export function LibraryScreen() {
   const [metaWanted, setMetaWanted] = useState(false);
   const [metaCached, setMetaCached] = useState<any>(null);
   useEffect(() => {
-    if (filtersOpen) setMetaWanted(true);
-  }, [filtersOpen]);
-  useEffect(() => {
     let alive = true;
     AsyncStorage.getItem(META_CACHE_KEY)
       .then((raw) => {
@@ -124,6 +121,10 @@ export function LibraryScreen() {
   }, []);
   const [cuisineOpen, setCuisineOpen] = useState(false);
   const [cuisineQuery, setCuisineQuery] = useState('');
+  const [cuisineLoading, setCuisineLoading] = useState(false);
+  useEffect(() => {
+    if (filtersOpen || cuisineOpen) setMetaWanted(true);
+  }, [filtersOpen, cuisineOpen]);
   
 
   const applyTarget = useTutorialTarget('tut-library-apply', { onPress: () => setFiltersOpen(false) });
@@ -326,6 +327,14 @@ export function LibraryScreen() {
     AsyncStorage.setItem(META_CACHE_KEY, JSON.stringify(metaLive)).catch(() => {});
   }, [metaLive]);
   const meta = metaLive ?? metaCached;
+  // The cuisine sheet can open before the filter sheet. Load the meta then
+  // too and show a spinner until the list is there (max 8 s on errors).
+  useEffect(() => {
+    if (!cuisineOpen || meta) { setCuisineLoading(false); return; }
+    setCuisineLoading(true);
+    const tmr = setTimeout(() => setCuisineLoading(false), 8000);
+    return () => clearTimeout(tmr);
+  }, [cuisineOpen, meta]);
   
 
   const queryArgs = useMemo(
@@ -1247,7 +1256,11 @@ export function LibraryScreen() {
                 </Pressable>
               ))}
               {!cuisineMatches.length ? (
-                <Text style={{ fontSize: 13, color: colors.textSecondary, paddingVertical: 14 }}>{t('x.noResults')}</Text>
+                cuisineLoading ? (
+                  <ActivityIndicator color={colors.accentInk} style={{ paddingVertical: 18 }} />
+                ) : (
+                  <Text style={{ fontSize: 13, color: colors.textSecondary, paddingVertical: 14 }}>{t('x.noResults')}</Text>
+                )
               ) : null}
             </ScrollView>
           </View>

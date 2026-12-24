@@ -243,18 +243,14 @@ export function ExpandableHero({
 
   const pan = useRef(
     PanResponder.create({
-      // Only claim a real vertical drag. Taps on chips stay taps, horizontal
-      // swipes stay with the chips, and an upward drag at rest scrolls the page.
-      onMoveShouldSetPanResponderCapture: (_e, g) => {
-        if (Math.abs(g.dy) < 7 || Math.abs(g.dy) < Math.abs(g.dx) * 1.2) return false;
-        if (pullRef.current <= 0.5 && g.dy < 0) return false;
-        return true;
-      },
-      onMoveShouldSetPanResponder: (_e, g) => {
-        if (Math.abs(g.dy) < 7 || Math.abs(g.dy) < Math.abs(g.dx) * 1.2) return false;
-        if (pullRef.current <= 0.5 && g.dy < 0) return false;
-        return true;
-      },
+      // Only claim a real vertical drag. Taps on chips stay taps and horizontal
+      // swipes stay with the chips. A finger on the head belongs to the head
+      // only: pulling down opens it, dragging up closes it, and an upward drag
+      // on a closed head does nothing - it never scrolls the page.
+      onMoveShouldSetPanResponderCapture: (_e, g) =>
+        Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
+      onMoveShouldSetPanResponder: (_e, g) =>
+        Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
         pull.stopAnimation((v) => {

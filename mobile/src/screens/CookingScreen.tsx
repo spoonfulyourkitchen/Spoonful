@@ -34,6 +34,7 @@ import { colors, fonts, rgbaHelper, mutedOn } from '../theme';
 import { goBack } from '../navigation/rootRef';
 import { AppButton } from '../components/ui';
 import { useTranslation } from '../lib/i18n';
+import { tr2 } from '../lib/hardcoded-l10n';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { addTimer, clearTimers, pauseTimer, removeTimer, resumeTimer, timerRemaining, useKitchenTimers } from '../lib/kitchenTimers';
 import { recipeLines } from '../lib/recipe';
@@ -785,7 +786,7 @@ export function CookingScreen({ route }: any) {
               <Text style={{ fontSize: 11, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: colors.accentInk, marginBottom: 4 }}>{t('s.cookGetReady')}</Text>
               <Text style={{ fontFamily: fonts.display, fontSize: 24, fontWeight: '800', color: colors.textPrimary, marginBottom: 6 }}>{t('s.cookReadyToCook')}</Text>
               <Text style={{ fontSize: 13.5, lineHeight: 20, color: colors.textSecondary }}>
-                Start by scaling the recipe, then tick off every ingredient you have ready. The coach guides you through each step as you go.
+                {tr2('Skaliere zuerst das Rezept und hake dann jede Zutat ab, die du vorbereitet hast. Der Coach führt dich Schritt für Schritt durch die Zubereitung.', 'Start by scaling the recipe, then tick off every ingredient you have ready. The coach guides you through each step as you go.', lang)}
               </Text>
 
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 16 }}>
