@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Animated, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, ChevronDown, ChevronUp, Plus, ShoppingCart, Trash2, UsersRound } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -42,6 +43,7 @@ const MIGRATION_KEY = 'spoonful:shopping-local-migrated';
 type Item = LocalShoppingItem & { shared?: boolean };
 
 export function ShoppingScreen() {
+  const insets = useSafeAreaInsets();
   const { t, tn, lang } = useTranslation();
   const rows = useQuery(api.shoppingList.list) as any[] | undefined;
   const addItem = useMutation(api.shoppingList.add);
@@ -317,7 +319,7 @@ export function ShoppingScreen() {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 64 }} keyboardShouldPersistTaps="handled" onScroll={onListScroll} scrollEventThrottle={16}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + Math.max(insets.bottom, 0) }} keyboardShouldPersistTaps="handled" onScroll={onListScroll} scrollEventThrottle={16}>
         <PageHeader
           eyebrow={t('shopping.whatYouNeed')}
           title={t('shopping.title')}

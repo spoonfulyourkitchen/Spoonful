@@ -555,7 +555,7 @@ export function InfoBox({ label, value, accent }: { label: string; value: string
   return (
     <View style={{ flex: 1, alignItems: 'center', paddingVertical: 10 }}>
       <Text style={{ fontSize: 17, fontWeight: '800', color: accent ? colors.accentInk : colors.textPrimary }}>{value}</Text>
-      <Text style={{ fontSize: 11, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 3 }}>{label}</Text>
+      <Text numberOfLines={1} style={{ fontSize: 9.5, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.2, marginTop: 3 }}>{label}</Text>
     </View>
   );
 }

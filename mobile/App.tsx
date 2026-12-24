@@ -147,7 +147,7 @@ function SignedInStack() {
         <Stack.Screen name="Settings" component={SettingsScreen} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="Admin" component={AdminScreen} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="Legal" component={LegalScreen} options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="RecipeDetail" component={RecipeDetailScreen} options={{ animation: 'none' }} />
+        <Stack.Screen name="RecipeDetail" component={RecipeDetailScreen} options={{ animation: 'none', contentStyle: { backgroundColor: 'transparent' } }} />
         <Stack.Screen name="RecipeForm" component={RecipeFormScreen} options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="Cooking" component={CookingScreen} options={{ animation: 'fade' }} />
       </Stack.Navigator>

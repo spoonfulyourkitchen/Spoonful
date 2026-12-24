@@ -1,6 +1,7 @@
 import { tr2 } from '../lib/hardcoded-l10n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Modal, Pressable, ScrollView, Text, View, KeyboardAvoidingView, Platform } from 'react-native';
+import { Animated, Easing, Modal, Pressable, ScrollView, Text, View, KeyboardAvoidingView, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useIsFocused } from '@react-navigation/native';
 import { Alert } from '../lib/alert';
@@ -49,6 +50,7 @@ function pctOf(value: number, goal: number): number {
 }
 
 export function TrackerScreen({ route }: any) {
+  const insets = useSafeAreaInsets();
   const entriesLive = useQuery(api.calorieEntries.list);
   const { data: entries, apply } = useCachedList('tracker', entriesLive);
   const logManual = useMutation(api.calorieEntries.logManual);
@@ -154,7 +156,9 @@ export function TrackerScreen({ route }: any) {
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const fade = useRef(new Animated.Value(1)).current;
-  const shift = useRef(new Animated.Value(0)).current;
+  const rise = useRef(new Animated.Value(0)).current;
+  const cardScale = useRef(new Animated.Value(1)).current;
+  const calBar = useRef(new Animated.Value(0)).current;
   const [tabBarW, setTabBarW] = useState(0);
   const tabSlide = useRef(new Animated.Value(0)).current;
   const tabIdx = tabKeys.indexOf(tab);
@@ -170,16 +174,34 @@ export function TrackerScreen({ route }: any) {
       useNativeDriver: true,
     }).start();
   }, [tabIdx, segW, tabSlide]);
+  // Clean card entrance: fade + soft rise + tiny scale settle, no sideways slide.
+  const enterPanel = (dir: number) => {
+    fade.setValue(0);
+    rise.setValue(dir >= 0 ? 14 : -10);
+    cardScale.setValue(0.985);
+    Animated.parallel([
+      Animated.timing(fade, { toValue: 1, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.spring(rise, { toValue: 0, damping: 22, stiffness: 210, mass: 0.8, useNativeDriver: true }),
+      Animated.spring(cardScale, { toValue: 1, damping: 22, stiffness: 210, mass: 0.8, useNativeDriver: true }),
+    ]).start();
+  };
   const goTab = (next: 'meals' | 'water' | 'barcode' | 'weight', dir: number) => {
     if (next === tabRef.current) return;
     setTab(next);
-    fade.setValue(0);
-    shift.setValue(dir * 26);
-    Animated.parallel([
-      Animated.timing(fade, { toValue: 1, duration: 250, easing: easeOutSoft, useNativeDriver: true }),
-      Animated.timing(shift, { toValue: 0, duration: 250, easing: easeOutSoft, useNativeDriver: true }),
-    ]).start();
+    enterPanel(dir);
   };
+
+  useEffect(() => {
+    if (tab !== 'meals') return;
+    calBar.setValue(0);
+    Animated.timing(calBar, {
+      toValue: pctOf(todayCal, kcalGoal) / 100,
+      duration: 620,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, todayCal, kcalGoal]);
 
   useEffect(() => {
     const p = route?.params;
@@ -189,8 +211,7 @@ export function TrackerScreen({ route }: any) {
       if (next !== tabRef.current) {
         tabRef.current = next;
         setTab(next);
-        fade.setValue(1);
-        shift.setValue(0);
+        enterPanel(1);
       }
     }
     if (p.openForm) openForm();
@@ -320,7 +341,7 @@ export function TrackerScreen({ route }: any) {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 24 }} keyboardShouldPersistTaps="handled" onScroll={tabScrollHandler} scrollEventThrottle={16}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom }} keyboardShouldPersistTaps="handled" onScroll={tabScrollHandler} scrollEventThrottle={16}>
         <PageHeader
             eyebrow={t('s.trackEyebrow')}
             title={t('tracker.title')}
@@ -345,7 +366,7 @@ export function TrackerScreen({ route }: any) {
                 { label: t('common.fat'), value: todayFat, goal: fatGoal, pct: fatPct, color: colors.amber },
               ].map((m) => (
                 <View key={m.label} style={{ flex: 1, borderRadius: 12, backgroundColor: rgbaHelper(readableText(colors.darkButton), 0.12), padding: 9 }}>
-                  <Text style={{ fontSize: 9.5, fontWeight: '900', letterSpacing: 0.6, textTransform: 'uppercase', color: mutedOn(colors.darkButton, readableText(colors.darkButton), 0.85) }}>{m.label}</Text>
+                  <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: '900', letterSpacing: 0.2, textTransform: 'uppercase', color: mutedOn(colors.darkButton, readableText(colors.darkButton), 0.85) }}>{m.label}</Text>
                   <Text style={{ fontSize: 13.5, fontWeight: '800', color: readableText(colors.darkButton), marginTop: 2 }}>
                     {Math.round(m.value)}
                     <Text style={{ fontSize: 9.5, fontWeight: '600', color: mutedOn(colors.darkButton, readableText(colors.darkButton), 0.85) }}> / {m.goal} g</Text>
@@ -433,28 +454,48 @@ export function TrackerScreen({ route }: any) {
           })}
         </View>
 
-        <Animated.View style={{ opacity: fade, transform: [{ translateX: shift }] }}>
+        <Animated.View
+          style={{
+            opacity: fade,
+            transform: [
+              { translateY: rise },
+              { scale: cardScale },
+            ],
+          }}
+        >
           {tab === 'meals' ? (
-            <GlassCard pad={20} radius={26} style={{ minHeight: 440 }}>
+            <GlassCard pad={20} radius={26}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Text style={{ flex: 1, fontSize: 11, fontWeight: '900', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSecondary }}>{t('tracker.today')}</Text>
-                <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.textPrimary }}>{Math.round(todayCal)} / {kcalGoal} kcal</Text>
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.textPrimary, fontVariant: ['tabular-nums'] }}>{Math.round(todayCal)} / {kcalGoal} kcal</Text>
               </View>
               <View style={{ height: 8, borderRadius: 4, backgroundColor: colors.surfaceMuted, marginTop: 10, overflow: 'hidden' }}>
-                <View style={{ height: 8, width: `${pctOf(todayCal, kcalGoal)}%`, borderRadius: 4, backgroundColor: colors.accent }} />
+                <Animated.View
+                  style={{
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: colors.accent,
+                    width: calBar.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+                  }}
+                />
               </View>
 
               <View style={{ flex: 1, marginTop: 6 }}>
                 {today.length === 0 ? (
-                  <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 44 }}>
-                    <Flame size={26} color={colors.accentInk} strokeWidth={2} />
-                    <Text style={{ fontSize: 14.5, fontWeight: '700', color: colors.textSecondary, marginTop: 10 }}>{t('tracker.noMeals')}</Text>
+                  <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 30 }}>
+                    <View style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+                      <Flame size={24} color={colors.accentInk} strokeWidth={2.1} />
+                    </View>
+                    <Text style={{ fontSize: 14.5, fontWeight: '700', color: colors.textSecondary, marginTop: 12 }}>{t('tracker.noMeals')}</Text>
                   </View>
                 ) : (
                   today.map((item: any, i: number) => (
                     <View key={item._id} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 13, borderBottomWidth: i === today.length - 1 ? 0 : 1, borderBottomColor: colors.cardBorder }}>
+                      <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
+                        <Flame size={15} color={colors.accentInk} strokeWidth={2.2} />
+                      </View>
                       <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 15, fontWeight: '600', color: colors.textPrimary }}>{item.title}</Text>
+                        <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '700', color: colors.textPrimary }}>{item.title}</Text>
                         <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>
                           {new Date(item.eatenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           {item.protein != null ? ` · P ${roundN(item.protein)}g` : ''}
@@ -462,7 +503,7 @@ export function TrackerScreen({ route }: any) {
                           {item.fat != null ? ` · F ${roundN(item.fat)}g` : ''}
                         </Text>
                       </View>
-                      <Text style={{ fontSize: 15, color: colors.accentInk, fontWeight: '800', marginRight: 10 }}>{Math.round(Number(item.calories) || 0)} kcal</Text>
+                      <Text style={{ fontSize: 15, color: colors.accentInk, fontWeight: '800', marginRight: 10, fontVariant: ['tabular-nums'] }}>{Math.round(Number(item.calories) || 0)} kcal</Text>
                       <Pressable onPress={() => del(item._id)} hitSlop={8}>
                         <Trash2 size={16} color={colors.rose} strokeWidth={2} />
                       </Pressable>

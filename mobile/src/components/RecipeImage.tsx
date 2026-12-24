@@ -11,11 +11,13 @@ export function RecipeImage({
   style,
   imageStyle,
   thumbWidth,
+  onLoad,
 }: {
   uri?: string | null;
   style?: StyleProp<ViewStyle>;
   imageStyle?: object;
   thumbWidth?: number;
+  onLoad?: () => void;
 }) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
@@ -84,6 +86,7 @@ export function RecipeImage({
           style={{ width: '100%', height: '100%' }}
           imageStyle={imageStyle}
           onError={() => setFailed(true)}
+          onLoad={onLoad}
         />
       )}
     </View>

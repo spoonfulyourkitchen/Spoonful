@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
-import { Camera, Droplets, Minus, ScanLine, Search, TrendingDown, TrendingUp } from 'lucide-react-native';
+import { ActivityIndicator, Animated, Easing, Pressable, Text, TextInput, View } from 'react-native';
+import { Camera, Droplets, Minus, Scale, ScanLine, Search, TrendingDown, TrendingUp } from 'lucide-react-native';
 import { markReviewAction } from '../lib/review';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMutation, useQuery } from '../lib/convex-auth';
@@ -9,7 +9,7 @@ import { colors } from '../theme';
 import { GlassCard } from './ui';
 import { Collapsible } from './Collapsible';
 import { useTranslation } from '../lib/i18n';
-import { localeFor } from '../lib/hardcoded-l10n';
+import { localeFor, tr2 } from '../lib/hardcoded-l10n';
 import { searchFoods, productByBarcode, scaleToPortion, type FoodHit } from '../lib/foodFacts';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { subscribePendingBarcode, takePendingBarcode } from '../lib/scan-bus';
@@ -119,6 +119,30 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
   const totalMl = waterLocal.totalMl;
   const waterPct = waterGoalMl ? Math.min(100, Math.round((totalMl / waterGoalMl) * 100)) : 0;
 
+  // Water card: the litres count smoothly and the bucket fills with a soft
+  // spring. Each + button just asks for more water; the visual follows.
+  const [displayMl, setDisplayMl] = useState(totalMl);
+  const mlAnim = useRef(new Animated.Value(totalMl)).current;
+  const liquid = useRef(new Animated.Value(waterPct / 100)).current;
+  const waterPop = useRef(new Animated.Value(1)).current;
+  const lastMl = useRef(totalMl);
+  useEffect(() => {
+    const id = mlAnim.addListener(({ value }) => setDisplayMl(Math.round(value)));
+    return () => mlAnim.removeListener(id);
+  }, [mlAnim]);
+  useEffect(() => {
+    const from = lastMl.current;
+    lastMl.current = totalMl;
+    mlAnim.stopAnimation();
+    mlAnim.setValue(from);
+    Animated.timing(mlAnim, { toValue: totalMl, duration: 420, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+    Animated.spring(liquid, { toValue: waterPct / 100, damping: 15, stiffness: 120, mass: 0.9, useNativeDriver: false }).start();
+    if (from !== totalMl) {
+      waterPop.setValue(0.92);
+      Animated.spring(waterPop, { toValue: 1, damping: 10, stiffness: 260, mass: 0.6, useNativeDriver: true }).start();
+    }
+  }, [totalMl, waterPct, mlAnim, liquid, waterPop]);
+
   
   // Water changes run one after another, so the server deletes the same entry
   // that the local minus button removed (fast plus/minus taps stay in order).
@@ -177,6 +201,8 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
     return { last: last.kg, delta, weeks, points: rows.slice(-14) };
   }, [weightLocal]);
 
+  // Weight bars grow one after another from the baseline.
+  const barVals = useRef(Array.from({ length: 14 }, () => new Animated.Value(0))).current;
   const suggestion = useMemo(() => {
     if (!trend) return null;
     const perWeek = trend.delta / Math.max(1, trend.weeks);
@@ -186,6 +212,18 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
     if (goal === 'lose' && perWeek < -1.2) return 'maintain';
     return null;
   }, [trend, goal]);
+
+  useEffect(() => {
+    barVals.forEach((v) => v.stopAnimation());
+    if (!trend) return;
+    barVals.forEach((v) => v.setValue(0));
+    Animated.stagger(
+      26,
+      trend.points.map((_: any, i: number) =>
+        Animated.timing(barVals[i], { toValue: 1, duration: 420, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+      ),
+    ).start();
+  }, [trend, barVals]);
 
   const goalWord = (g: string) => t(g === 'lose' ? 'onb.lose' : g === 'gain' ? 'onb.gain' : 'onb.keep');
 
@@ -314,7 +352,7 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
       {!mode ? (
         <Collapsible bare title={pick(lang, TRACKER_L10N.scanCardTitle)} open={openSections.food} onToggle={() => toggleSection('food')} />
       ) : null}
-      <GlassCard visible={!mode ? openSections.food : mode === 'food'} pad={mode === 'food' ? 18 : 16} radius={mode === 'food' ? 26 : 20} style={mode === 'food' ? { minHeight: 430 } : undefined}>
+      <GlassCard visible={!mode ? openSections.food : mode === 'food'} pad={mode === 'food' ? 18 : 16} radius={mode === 'food' ? 26 : 20}>
         {mode === 'food' ? (
           <Pressable
             onPress={() => {
@@ -413,40 +451,82 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
       {!mode ? (
         <Collapsible bare title={t('x.water')} open={openSections.water} onToggle={() => toggleSection('water')} />
       ) : null}
-      <GlassCard visible={!mode ? openSections.water : mode === 'water'} pad={mode === 'water' ? 22 : 16} radius={mode === 'water' ? 26 : 20} style={mode === 'water' ? { minHeight: 440 } : undefined}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Droplets size={18} color={colors.cyan} />
-          <Text style={{ flex: 1, fontSize: 11, fontWeight: '800', letterSpacing: 0.7, textTransform: 'uppercase', color: colors.textSecondary }}>{t('x.water')}</Text>
-          <Pressable onPress={undoWater} accessibilityRole="button" accessibilityLabel={t('x.water')} style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' }}>
-            <Minus size={14} color={colors.textPrimary} />
+      <GlassCard visible={!mode ? openSections.water : mode === 'water'} pad={mode === 'water' ? 20 : 16} radius={mode === 'water' ? 26 : 20}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+          <View style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: rgbaCyan(0.16), alignItems: 'center', justifyContent: 'center' }}>
+            <Droplets size={17} color={colors.cyan} strokeWidth={2.3} />
+          </View>
+          <Text style={{ flex: 1, fontSize: 11, fontWeight: '900', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSecondary }}>{t('x.water')}</Text>
+          <Pressable
+            onPress={undoWater}
+            accessibilityRole="button"
+            accessibilityLabel={tr2('Letztes Wasser entfernen', 'Remove last water', lang)}
+            style={({ pressed }) => [{
+              width: 34, height: 34, borderRadius: 17, backgroundColor: colors.surfaceMuted,
+              alignItems: 'center', justifyContent: 'center', opacity: totalMl <= 0 ? 0.4 : pressed ? 0.65 : 1,
+              transform: pressed ? [{ scale: 0.94 }] : undefined,
+            }]}
+          >
+            <Minus size={15} color={colors.textPrimary} />
           </Pressable>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginTop: mode === 'water' ? 16 : 4 }}>
-          <Text style={{ fontSize: mode === 'water' ? 56 : 34, fontWeight: '900', letterSpacing: -2, color: colors.textPrimary, fontVariant: ['tabular-nums'] }}>
-            {(totalMl / 1000).toFixed(2)}
+        <Animated.View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginTop: 12, transform: [{ scale: waterPop }] }}>
+          <Text style={{ fontSize: 54, lineHeight: 58, fontWeight: '900', letterSpacing: -2, color: colors.textPrimary, fontVariant: ['tabular-nums'] }}>
+            {(displayMl / 1000).toFixed(2)}
           </Text>
           <Text style={{ fontSize: 15, fontWeight: '800', color: colors.textSecondary, paddingBottom: 10 }}>L</Text>
           <View style={{ flex: 1 }} />
-          <Text style={{ fontSize: 13, fontWeight: '800', color: colors.cyan, paddingBottom: 11 }}>{waterPct}%</Text>
-        </View>
-        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textSecondary, marginTop: -2 }}>{(waterGoalMl / 1000).toFixed(1)} L</Text>
+          <View style={{ borderRadius: 999, backgroundColor: rgbaCyan(0.16), paddingHorizontal: 10, paddingVertical: 5, marginBottom: 7 }}>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.cyan, fontVariant: ['tabular-nums'] }}>
+              {waterGoalMl ? Math.min(100, Math.round((displayMl / waterGoalMl) * 100)) : 0}%
+            </Text>
+          </View>
+        </Animated.View>
+        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textSecondary, marginTop: 2 }}>
+          {tr2('Tagesziel', 'Daily goal', lang)} {(waterGoalMl / 1000).toFixed(1)} L
+        </Text>
 
-        <View style={{ flexDirection: 'row', gap: 4, marginTop: 16 }}>
-          {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => {
-            const on = waterPct >= (i + 1) * 10;
-            return <View key={i} style={{ flex: 1, height: mode === 'water' ? 36 : 22, borderRadius: 7, backgroundColor: on ? colors.cyan : colors.surfaceMuted, opacity: on ? 1 : 0.7 }} />;
-          })}
+        {/* Water bucket: fills softly to the current level. */}
+        <View style={{ height: 126, borderRadius: 20, backgroundColor: colors.surfaceMuted, marginTop: 14, overflow: 'hidden', borderWidth: 1, borderColor: colors.cardBorder }}>
+          <Animated.View
+            style={{
+              position: 'absolute', left: 0, right: 0, bottom: 0,
+              height: liquid.interpolate({ inputRange: [0, 1], outputRange: [0, 126], extrapolate: 'clamp' }),
+              backgroundColor: colors.cyan,
+              opacity: 0.94,
+            }}
+          >
+            <View style={{ height: 5, backgroundColor: 'rgba(255,255,255,0.32)' }} />
+          </Animated.View>
+          {[25, 50, 75].map((p) => (
+            <View
+              key={p}
+              pointerEvents="none"
+              style={{ position: 'absolute', left: 12, right: 12, bottom: (126 * p) / 100, height: 1, backgroundColor: 'rgba(120,120,120,0.16)' }}
+            />
+          ))}
+          {[0, 1, 2].map((i) => (
+            <View
+              key={i}
+              pointerEvents="none"
+              style={{ position: 'absolute', right: 12, bottom: 10 + i * 34, width: 8, height: 8, borderRadius: 4, backgroundColor: (waterGoalMl ? (displayMl / waterGoalMl) * 100 : 0) > i * 33 ? 'rgba(255,255,255,0.8)' : 'rgba(120,120,120,0.18)' }}
+            />
+          ))}
         </View>
 
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 18 }}>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
           {[250, 500, 750].map((ml) => (
             <Pressable
               key={ml}
               onPress={() => addWater(ml)}
               accessibilityRole="button"
               accessibilityLabel={ml + ' ml'}
-              style={({ pressed }) => [{ flex: 1, borderRadius: 16, paddingVertical: mode === 'water' ? 16 : 12, alignItems: 'center', backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.8 : 1 }]}
+              style={({ pressed }) => [{
+                flex: 1, borderRadius: 16, paddingVertical: mode === 'water' ? 15 : 11,
+                alignItems: 'center', backgroundColor: pressed ? rgbaCyan(0.2) : colors.surfaceMuted,
+                transform: pressed ? [{ scale: 0.96 }] : undefined,
+              }]}
             >
               <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.textPrimary }}>+{ml} ml</Text>
             </Pressable>
@@ -457,7 +537,13 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
       {!mode ? (
         <Collapsible bare title={pick(lang, TRACKER_L10N.weightTitle)} open={openSections.weight} onToggle={() => toggleSection('weight')} />
       ) : null}
-      <GlassCard visible={!mode ? openSections.weight : mode === 'weight'} pad={mode === 'weight' ? 22 : 16} radius={mode === 'weight' ? 26 : 20} style={mode === 'weight' ? { minHeight: 440 } : undefined}>
+      <GlassCard visible={!mode ? openSections.weight : mode === 'weight'} pad={mode === 'weight' ? 20 : 16} radius={mode === 'weight' ? 26 : 20}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 12 }}>
+          <View style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+            <Scale size={17} color={colors.accentInk} strokeWidth={2.3} />
+          </View>
+          <Text style={{ flex: 1, fontSize: 11, fontWeight: '900', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSecondary }}>{pick(lang, TRACKER_L10N.weightTitle)}</Text>
+        </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', borderRadius: 14, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.card, paddingHorizontal: 12 }}>
             <TextInput
@@ -466,8 +552,8 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
               keyboardType="decimal-pad"
               placeholder={pick(lang, TRACKER_L10N.weightPlaceholder)}
               placeholderTextColor={colors.textSecondary}
-              style={[{ flex: 1, paddingVertical: 11, color: colors.textPrimary }, { backgroundColor: 'transparent' }]}/>
-            <Text style={{ fontSize: 12.5, color: colors.textSecondary }}>kg</Text>
+              style={[{ flex: 1, minWidth: 0, paddingVertical: 11, color: colors.textPrimary }, { backgroundColor: 'transparent' }]}/>
+            <Text numberOfLines={1} style={{ fontSize: 12.5, color: colors.textSecondary, flexShrink: 0 }}>kg</Text>
           </View>
           <Pressable
             onPress={() => void saveWeight()}
@@ -476,9 +562,11 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
             accessibilityLabel={pick(lang, TRACKER_L10N.save)}
             style={({ pressed }) => [{ borderRadius: 14, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.darkButton, opacity: kgBusy ? 0.6 : pressed ? 0.85 : 1 }]}
           >
-            <Text style={{ color: colors.darkButtonText, fontWeight: '800', fontSize: 13 }}>
-              {kgBusy ? '...' : pick(lang, TRACKER_L10N.save)}
-            </Text>
+            {kgBusy ? (
+              <ActivityIndicator size="small" color={colors.darkButtonText} />
+            ) : (
+              <Text style={{ color: colors.darkButtonText, fontWeight: '800', fontSize: 13 }}>{pick(lang, TRACKER_L10N.save)}</Text>
+            )}
           </Pressable>
         </View>
 
@@ -496,13 +584,24 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
                 </Text>
               </View>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 3, height: mode === 'weight' ? 132 : 46, marginTop: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 4, height: mode === 'weight' ? 132 : 46, marginTop: 12 }}>
               {trend.points.map((p: any, i: number) => {
                 const values = trend.points.map((x: any) => x.kg);
                 const min = Math.min(...values);
                 const span = Math.max(0.5, Math.max(...values) - min);
                 const h = (mode === 'weight' ? 18 : 8) + ((p.kg - min) / span) * (mode === 'weight' ? 100 : 34);
-                return <View key={i} style={{ flex: 1, height: h, borderRadius: 3, backgroundColor: i === trend.points.length - 1 ? colors.accent : colors.accentSoft }} />;
+                const v = barVals[i] ?? barVals[0];
+                return (
+                  <Animated.View
+                    key={i}
+                    style={{
+                      flex: 1,
+                      height: v.interpolate({ inputRange: [0, 1], outputRange: [0, h] }),
+                      borderRadius: 4,
+                      backgroundColor: i === trend.points.length - 1 ? colors.accent : colors.accentSoft,
+                    }}
+                  />
+                );
               })}
             </View>
             {suggestion ? (
@@ -554,6 +653,15 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
       />
     </>
   );
+}
+
+function rgbaCyan(alpha: number): string {
+  const hex = String(colors.cyan || '#0891b2').replace('#', '');
+  const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex.slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16) || 8;
+  const g = parseInt(full.slice(2, 4), 16) || 145;
+  const b = parseInt(full.slice(4, 6), 16) || 178;
+  return `rgba(${r},${g},${b},${alpha})`;
 }
 
 export default TrackerExtras;

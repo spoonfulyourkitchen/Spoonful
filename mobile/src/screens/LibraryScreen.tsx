@@ -18,13 +18,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Alert } from '../lib/alert';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CakeSlice, CalendarDays, Check, ChefHat, ChevronDown, Clock3, Dumbbell, Filter, Flag, Flame, Leaf, Moon, Search, Shuffle, SlidersHorizontal, Sprout, Sun, Sunrise, WheatOff, X } from 'lucide-react-native';
+import { CakeSlice, CalendarDays, Check, ChefHat, Clock3, Dumbbell, Filter, Flag, Flame, Leaf, Moon, Search, Shuffle, Sprout, Sun, Sunrise, WheatOff, X } from 'lucide-react-native';
 import { useQuery } from '../lib/convex-auth';
 import { api, runOp } from '../lib/api';
 import { colors, fonts, mutedOn, nestedRadius, readableText, rgbaHelper } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
-import { Chip, EmptyState, GlassCard, MenuOrb, PageHeader, SearchField } from '../components/ui';
+import { Chip, EmptyState, GlassCard, SearchField } from '../components/ui';
 import { CountUp, clampNum, easeOutSoft } from '../components/motion';
 import { ExpandableHero, HeroChip, RevealItem } from '../components/ExpandableHero';
 import { tabScrollHandler } from '../navigation/tab-scroll';
@@ -59,7 +59,7 @@ const mealTypeForSlot = (slot: MealSlot): string =>
 const slotForMealType = (value: string): MealSlot | null =>
   value === 'breakfast' ? 'breakfast' : value === 'dessert' ? 'dessert' : value === 'main' ? 'dinner' : null;
 
-type TileOrigin = { x: number; y: number; width: number; height: number };
+type TileOrigin = { x: number; y: number; width: number; height: number; thumb?: number };
 
 const PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -122,28 +122,37 @@ export function LibraryScreen() {
   const [cuisineQuery, setCuisineQuery] = useState('');
   
 
-  const filterTarget = useTutorialTarget('tut-library-filter', { onPress: () => setFiltersOpen(true) });
   const applyTarget = useTutorialTarget('tut-library-apply', { onPress: () => setFiltersOpen(false) });
   const [sort, setSort] = useState<'title' | 'quick' | 'calories' | 'newest' | 'match'>('title');
   const insets = useSafeAreaInsets();
-  const [compact, setCompact] = useState(false);
-  const [quickOpen, setQuickOpen] = useState(false);
   const mealShift = useRef(new Animated.Value(0)).current;
   const mealFade = useRef(new Animated.Value(1)).current;
   const mealDrag = useRef(new Animated.Value(0)).current;
+  const mealSwipedAt = useRef(0);
   const swipeMealRef = useRef<(dir: number) => void>(() => {});
+  // Swipe only belongs to the four exclusive meal chips. The gesture captures
+  // horizontal drags on that row, follows the finger a little, and releases
+  // into the next/previous meal with a short spring. Other filters are taps.
   const mealPan = useRef(
     PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_e, g) =>
+        Math.abs(g.dx) > 8 && Math.abs(g.dx) > Math.abs(g.dy) * 1.35,
       onMoveShouldSetPanResponder: (_e, g) =>
-        Math.abs(g.dx) > 8 && Math.abs(g.dx) > Math.abs(g.dy) * 1.3,
-      onPanResponderMove: (_e, g) => mealDrag.setValue(clampNum(g.dx * 0.28, -20, 20)),
+        Math.abs(g.dx) > 8 && Math.abs(g.dx) > Math.abs(g.dy) * 1.35,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_e, g) => mealDrag.setValue(clampNum(g.dx * 0.34, -26, 26)),
       onPanResponderRelease: (_e, g) => {
-        Animated.spring(mealDrag, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
-        if (g.dx < -32) swipeMealRef.current(1);
-        else if (g.dx > 32) swipeMealRef.current(-1);
+        Animated.spring(mealDrag, { toValue: 0, damping: 19, stiffness: 280, mass: 0.7, useNativeDriver: true }).start();
+        if (g.dx < -38 || g.vx < -0.45) {
+          mealSwipedAt.current = Date.now();
+          swipeMealRef.current(1);
+        } else if (g.dx > 38 || g.vx > 0.45) {
+          mealSwipedAt.current = Date.now();
+          swipeMealRef.current(-1);
+        }
       },
       onPanResponderTerminate: () => {
-        Animated.spring(mealDrag, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
+        Animated.spring(mealDrag, { toValue: 0, damping: 19, stiffness: 280, mass: 0.7, useNativeDriver: true }).start();
       },
     }),
   ).current;
@@ -346,15 +355,15 @@ export function LibraryScreen() {
 
   
 
+  // Keep the current cards on screen while the next filter result loads, so
+  // every tap swaps cleanly instead of flashing an empty loader. The head and
+  // search bar never fade: only the list content is replaced.
   useEffect(() => {
     signatureRef.current = '';
     itemsLenRef.current = 0;
     offsetRef.current = 0;
     loadingRef.current = false;
-    setItems([]);
-    setTotal(0);
     setHasMore(false);
-    setLoadedOnce(false);
     setLoadingMore(false);
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [queryKey]);
@@ -464,11 +473,6 @@ export function LibraryScreen() {
   }, []);
 
   const dietTags: string[] = meta?.diets ?? [];
-
-  const activeFilterCount =
-    (cuisine !== 'all' ? 1 : 0) + ((mealType !== 'all' || mealSlot) ? 1 : 0) +
-    (timeRange !== 'all' ? 1 : 0) + (calories !== 'all' ? 1 : 0) +
-    (difficulty !== 'all' ? 1 : 0) + diets.length;
 
   const clearAll = () => {
     setCuisine('all'); setMealType('all'); setMealSlot(null); setTimeRange('all');
@@ -628,11 +632,11 @@ export function LibraryScreen() {
     applyMealSlot(slot);
   };
   const runMealSwap = (dir: number) => {
-    mealShift.setValue(dir * 16);
-    mealFade.setValue(0.4);
+    mealShift.setValue(dir * 18);
+    mealFade.setValue(0.35);
     Animated.parallel([
-      Animated.spring(mealShift, { toValue: 0, damping: 18, stiffness: 240, mass: 0.7, useNativeDriver: true }),
-      Animated.timing(mealFade, { toValue: 1, duration: 180, easing: easeOutSoft, useNativeDriver: true }),
+      Animated.spring(mealShift, { toValue: 0, damping: 20, stiffness: 250, mass: 0.75, useNativeDriver: true }),
+      Animated.timing(mealFade, { toValue: 1, duration: 210, easing: easeOutSoft, useNativeDriver: true }),
     ]).start();
   };
   const swipeMeal = (dir: number) => {
@@ -654,21 +658,85 @@ export function LibraryScreen() {
     { slot: 'dinner' as MealSlot, label: tr2('Abendessen', 'Dinner', lang), Icon: Moon },
     { slot: 'dessert' as MealSlot, label: t('library.dessert'), Icon: CakeSlice },
   ];
-  // Most used recipe filters in two pull groups (research: meal time, total
-  // time, difficulty, diet, calories, high protein, gluten free, seasonal).
+  const breakfastActive = effectiveMealSlot === 'breakfast' && (mealSlot !== null || mealType !== 'all');
+  const toggleBreakfast = () => {
+    if (breakfastActive) { setMealSlot(null); setMealType('all'); return; }
+    setMealSlot('breakfast');
+    setMealType('breakfast');
+  };
+  // The original four quick filters are back (one row, same design as the meal
+  // chips), followed by the newer pull groups. Only the meal chips swipe.
+  const legacyFilters = [
+    { key: 'quick', label: tr2('Schnell', 'Quick', lang), Icon: Clock3, active: timeRange === 'under15', toggle: () => setTimeRange(timeRange === 'under15' ? 'all' : 'under15') },
+    { key: 'easy', label: tr2('Einfach', 'Easy', lang), Icon: ChefHat, active: difficulty === 'easy', toggle: () => setDifficulty(difficulty === 'easy' ? 'all' : 'easy') },
+    { key: 'light', label: tr2('Leicht', 'Light', lang), Icon: Flame, active: calories === '0-400', toggle: () => setCalories(calories === '0-400' ? 'all' : '0-400') },
+    { key: 'breakfast', label: t('library.breakfast'), Icon: Sunrise, active: breakfastActive, toggle: toggleBreakfast },
+  ];
   const filterGroups = [
-    [
-      { key: 'quick', label: tr2('Schnell', 'Quick', lang), Icon: Clock3, active: timeRange === 'under15', toggle: () => setTimeRange(timeRange === 'under15' ? 'all' : 'under15') },
-      { key: 'easy', label: tr2('Einfach', 'Easy', lang), Icon: ChefHat, active: difficulty === 'easy', toggle: () => setDifficulty(difficulty === 'easy' ? 'all' : 'easy') },
-      { key: 'light', label: tr2('Unter 400 kcal', 'Under 400 kcal', lang), Icon: Flame, active: calories === '0-400', toggle: () => setCalories(calories === '0-400' ? 'all' : '0-400') },
-      { key: 'vegetarian', label: tr2('Vegetarisch', 'Vegetarian', lang), Icon: Leaf, active: diets.includes('vegetarian'), toggle: () => toggleDiet('vegetarian') },
-    ],
-    [
-      { key: 'vegan', label: 'Vegan', Icon: Sprout, active: diets.includes('vegan'), toggle: () => toggleDiet('vegan') },
-      { key: 'high_protein', label: tr2('Proteinreich', 'High protein', lang), Icon: Dumbbell, active: diets.includes('high_protein'), toggle: () => toggleDiet('high_protein') },
-      { key: 'gluten_free', label: tr2('Glutenfrei', 'Gluten-free', lang), Icon: WheatOff, active: diets.includes('gluten_free'), toggle: () => toggleDiet('gluten_free') },
-      { key: 'seasonal', label: t('feat.inSeason'), Icon: CalendarDays, active: seasonal, toggle: () => { setSeasonal((v) => !v); setPantry([]); } },
-    ],
+    {
+      key: 'legacy',
+      render: (anim: Animated.AnimatedInterpolation<number>) => (
+        <View style={{ flexDirection: 'row', gap: 5 }}>
+          {legacyFilters.map((f, ci) => (
+            <RevealItem key={f.key} anim={anim} index={ci} style={{ flex: 1 }}>
+              <HeroChip
+                label={f.label}
+                active={f.active}
+                onPress={f.toggle}
+                style={{ width: '100%', paddingHorizontal: 4, gap: 4 }}
+                renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
+              />
+            </RevealItem>
+          ))}
+        </View>
+      ),
+    },
+    {
+      key: 'group-1',
+      render: (anim: Animated.AnimatedInterpolation<number>) => (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {[
+            { key: 'quick', label: tr2('Schnell', 'Quick', lang), Icon: Clock3, active: timeRange === 'under15', toggle: () => setTimeRange(timeRange === 'under15' ? 'all' : 'under15') },
+            { key: 'easy', label: tr2('Einfach', 'Easy', lang), Icon: ChefHat, active: difficulty === 'easy', toggle: () => setDifficulty(difficulty === 'easy' ? 'all' : 'easy') },
+            { key: 'light', label: tr2('Unter 400 kcal', 'Under 400 kcal', lang), Icon: Flame, active: calories === '0-400', toggle: () => setCalories(calories === '0-400' ? 'all' : '0-400') },
+            { key: 'vegetarian', label: tr2('Vegetarisch', 'Vegetarian', lang), Icon: Leaf, active: diets.includes('vegetarian'), toggle: () => toggleDiet('vegetarian') },
+          ].map((f, ci) => (
+            <RevealItem key={f.key} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
+              <HeroChip
+                label={f.label}
+                active={f.active}
+                onPress={f.toggle}
+                style={{ width: '100%' }}
+                renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
+              />
+            </RevealItem>
+          ))}
+        </View>
+      ),
+    },
+    {
+      key: 'group-2',
+      render: (anim: Animated.AnimatedInterpolation<number>) => (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {[
+            { key: 'vegan', label: 'Vegan', Icon: Sprout, active: diets.includes('vegan'), toggle: () => toggleDiet('vegan') },
+            { key: 'high_protein', label: tr2('Proteinreich', 'High protein', lang), Icon: Dumbbell, active: diets.includes('high_protein'), toggle: () => toggleDiet('high_protein') },
+            { key: 'gluten_free', label: tr2('Glutenfrei', 'Gluten-free', lang), Icon: WheatOff, active: diets.includes('gluten_free'), toggle: () => toggleDiet('gluten_free') },
+            { key: 'seasonal', label: t('feat.inSeason'), Icon: CalendarDays, active: seasonal, toggle: () => { setSeasonal((v) => !v); setPantry([]); } },
+          ].map((f, ci) => (
+            <RevealItem key={f.key} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
+              <HeroChip
+                label={f.label}
+                active={f.active}
+                onPress={f.toggle}
+                style={{ width: '100%' }}
+                renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
+              />
+            </RevealItem>
+          ))}
+        </View>
+      ),
+    },
   ];
 
   const listHeader = (
@@ -684,24 +752,7 @@ export function LibraryScreen() {
             style={{ fontSize: 13.5, lineHeight: 20, color: mutedOn(colors.darkButton, heroFg, 0.78), fontVariant: ['tabular-nums'] }}
           />
         }
-        groups={filterGroups.map((row, gi) => ({
-          key: `group-${gi}`,
-          render: (anim: Animated.Value) => (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-              {row.map((f, ci) => (
-                <RevealItem key={f.key} anim={anim} index={ci} style={{ flexGrow: 1, flexBasis: '47%' }}>
-                  <HeroChip
-                    label={f.label}
-                    active={f.active}
-                    onPress={f.toggle}
-                    style={{ width: '100%' }}
-                    renderIcon={(color) => <f.Icon size={13} color={color} strokeWidth={2.4} />}
-                  />
-                </RevealItem>
-              ))}
-            </View>
-          ),
-        }))}
+        groups={filterGroups}
         hintLabel={tr2('Weiter ziehen', 'Pull down for more', lang)}
         onOpenAll={() => setFiltersOpen(true)}
         openAllLabel={tr2('Alle Filter', 'All filters', lang)}
@@ -716,7 +767,10 @@ export function LibraryScreen() {
                 key={chip.slot}
                 label={chip.label}
                 active={effectiveMealSlot === chip.slot && (mealSlot !== null || mealType !== 'all')}
-                onPress={() => toggleMealSlot(chip.slot)}
+                onPress={() => {
+                  if (Date.now() - mealSwipedAt.current < 260) return;
+                  toggleMealSlot(chip.slot);
+                }}
                 style={{ flex: 1, paddingHorizontal: 4, gap: 4 }}
                 renderIcon={(color) => <chip.Icon size={13} color={color} strokeWidth={2.4} />}
               />
@@ -737,43 +791,19 @@ export function LibraryScreen() {
         </View>
       ) : null}
 
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 }}>
-        <View style={{ flex: 1 }}>
-          <TutorialTarget id="tut-library-search">
-            <SearchField
-              value={searchInput}
-              onChangeText={(v) => {
-                setSearchInput(v);
-                tutorialAction('tut-library-search');
-              }}
-              placeholder={t('library.searchIngredients')}
-            />
-          </TutorialTarget>
-        </View>
-        <Pressable
-          ref={filterTarget.ref as any}
-          collapsable={false}
-          onPress={filterTarget.onPress}
-          style={({ pressed }) => [
-            {
-              flexDirection: 'row', alignItems: 'center', gap: 6,
-              paddingHorizontal: 12, paddingVertical: 12, borderRadius: 14,
-              backgroundColor: activeFilterCount > 0 ? colors.accent : colors.card,
-            },
-            pressed && { opacity: 0.8 },
-          ]}
-        >
-          <SlidersHorizontal size={17} color={activeFilterCount > 0 ? colors.accentText : colors.textSecondary} strokeWidth={2.2} />
-          {activeFilterCount > 0 ? (
-            <View style={{ minWidth: 18, height: 18, borderRadius: 9, backgroundColor: colors.accentText, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}>
-              <Text style={{ fontSize: 11, fontWeight: '800', color: colors.accent }}>{activeFilterCount}</Text>
-            </View>
-          ) : null}
-        </Pressable>
+      <View style={{ marginTop: 6 }}>
+        <TutorialTarget id="tut-library-search">
+          <SearchField
+            value={searchInput}
+            onChangeText={(v) => {
+              setSearchInput(v);
+              tutorialAction('tut-library-search');
+            }}
+            placeholder={t('library.searchIngredients')}
+          />
+        </TutorialTarget>
       </View>
 
-      {
-}
       {activeChips.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 2 }} style={{ marginTop: 10 }}>
           {activeChips.map((c) => (
@@ -878,25 +908,22 @@ export function LibraryScreen() {
 
   return (
     <Page>
-      {
-}
       <FlatList
         ref={listRef}
+        style={{ flex: 1 }}
         key={groupByTime ? 'grouped' : 'grid'}
         data={orderedItems}
         numColumns={groupByTime ? 1 : 2}
         keyExtractor={(r) => r.id}
         columnWrapperStyle={groupByTime ? undefined : { gap: 12, alignItems: 'flex-start' }}
-        contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 28, gap: 12 }}
+        contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom, gap: 12 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         onScroll={tabScrollHandler}
         scrollEventThrottle={16}
-        initialNumToRender={6}
-        maxToRenderPerBatch={8}
-        updateCellsBatchingPeriod={50}
-        windowSize={7}
-        removeClippedSubviews
+        initialNumToRender={8}
+        maxToRenderPerBatch={10}
+        windowSize={9}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={
           !loadedOnce ? (
@@ -941,9 +968,9 @@ export function LibraryScreen() {
                   title={titleTexts[item.title] ?? item.title}
                   quickReport={quickReport}
                   onReport={quickReportImage}
-                  onOpen={(r) => {
+                  onOpen={(r, origin) => {
                     tutorialAction('tut-library-card');
-                    openRecipe(r);
+                    openRecipe(r, origin);
                   }}
                   width={tileWidth}
                   single={groupByTime}
@@ -1231,146 +1258,6 @@ export function LibraryScreen() {
   );
 }
 
-function FilterDeck({
-  presets,
-  activeIndex,
-  fg,
-  accentBg,
-  onPick,
-  onSwipe,
-  onPullDown,
-  onCollapse,
-  onHold,
-}: {
-  presets: { key: string; label: string; Icon: any; active: boolean }[];
-  activeIndex: number;
-  fg: string;
-  accentBg: string;
-  onPick: (index: number) => void;
-  onSwipe: (dir: number) => void;
-  onPullDown: () => void;
-  onCollapse: () => void;
-  onHold: () => void;
-}) {
-  const [width, setWidth] = useState(0);
-  const slide = useRef(new Animated.Value(0)).current;
-  const holdTimer = useRef<any>(null);
-  const moved = useRef(false);
-  const startX = useRef(0);
-  const cb = useRef({ onPick, onSwipe, onPullDown, onCollapse, onHold });
-  cb.current = { onPick, onSwipe, onPullDown, onCollapse, onHold };
-
-  useEffect(() => {
-    if (!width) return;
-    Animated.spring(slide, {
-      toValue: Math.max(0, activeIndex) * (width / Math.max(1, presets.length)),
-      damping: 17,
-      stiffness: 210,
-      mass: 0.7,
-      useNativeDriver: true,
-    }).start();
-  }, [activeIndex, width, presets.length, slide]);
-
-  useEffect(() => () => { if (holdTimer.current) clearTimeout(holdTimer.current); }, []);
-
-  // One responder for the whole deck: tap picks a card, holding opens the
-  // quick actions, swiping changes the card, pulling down/up opens the
-  // filters or folds the header.
-  const pan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (evt) => {
-        moved.current = false;
-        startX.current = evt.nativeEvent.locationX ?? 0;
-        if (holdTimer.current) clearTimeout(holdTimer.current);
-        holdTimer.current = setTimeout(() => {
-          if (!moved.current) {
-            moved.current = true;
-            cb.current.onHold();
-          }
-        }, 520);
-      },
-      onPanResponderMove: (_e, g) => {
-        if (Math.abs(g.dx) > 8 || Math.abs(g.dy) > 8) {
-          moved.current = true;
-          if (holdTimer.current) clearTimeout(holdTimer.current);
-        }
-      },
-      onPanResponderRelease: (_e, g) => {
-        if (holdTimer.current) clearTimeout(holdTimer.current);
-        if (moved.current) {
-          if (Math.abs(g.dy) > Math.abs(g.dx)) {
-            if (g.dy > 34) cb.current.onPullDown();
-            else if (g.dy < -26) cb.current.onCollapse();
-          } else if (g.dx < -34) cb.current.onSwipe(1);
-          else if (g.dx > 34) cb.current.onSwipe(-1);
-        } else if (width > 0) {
-          const idx = Math.max(0, Math.min(presets.length - 1, Math.floor((startX.current / width) * presets.length)));
-          cb.current.onPick(idx);
-        }
-      },
-      onPanResponderTerminate: () => {
-        if (holdTimer.current) clearTimeout(holdTimer.current);
-      },
-    }),
-  ).current;
-
-  const cellW = width / Math.max(1, presets.length);
-  const inactive = mutedOn(accentBg, fg, 0.8);
-
-  return (
-    <View
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      {...pan.panHandlers}
-      style={{
-        height: 54,
-        borderRadius: 20,
-        backgroundColor: rgbaHelper(fg, 0.14),
-        padding: 4,
-        flexDirection: 'row',
-        alignItems: 'center',
-        userSelect: 'none',
-      } as any}
-    >
-      {width > 0 && activeIndex >= 0 ? (
-        <Animated.View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            top: 4,
-            bottom: 4,
-            left: 0,
-            width: cellW,
-            borderRadius: nestedRadius(20, 4),
-            backgroundColor: fg,
-            shadowColor: '#000',
-            shadowOpacity: 0.18,
-            shadowRadius: 8,
-            shadowOffset: { width: 0, height: 3 },
-            transform: [{ translateX: slide }],
-          }}
-        />
-      ) : null}
-      {presets.map((p, i) => {
-        const on = activeIndex === i;
-        return (
-          <View
-            key={p.key}
-            pointerEvents="none"
-            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, height: '100%' }}
-          >
-            <p.Icon size={13} color={on ? accentBg : inactive} strokeWidth={2.4} />
-            <Text numberOfLines={1} selectable={false} style={{ fontSize: 11.5, fontWeight: on ? '800' : '700', color: on ? accentBg : inactive }}>
-              {p.label}
-            </Text>
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
 function FilterSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <View style={{ marginTop: 16 }}>
@@ -1410,7 +1297,7 @@ const RecipeTile = React.memo(function RecipeTile({
     const node = imgRef.current;
     if (node?.measureInWindow) {
       node.measureInWindow((x: number, y: number, w: number, h: number) => {
-        onOpen(recipe, w > 0 && h > 0 ? { x, y, width: w, height: h } : undefined);
+        onOpen(recipe, w > 0 && h > 0 ? { x, y, width: w, height: h, thumb: single ? 420 : 260 } : undefined);
       });
     } else {
       onOpen(recipe);

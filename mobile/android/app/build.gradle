@@ -82,8 +82,8 @@ android {
         applicationId "com.spoonful"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 34
-        versionName "3.7.5"
+        versionCode 35
+        versionName "3.7.6"
     }
     signingConfigs {
         debug {

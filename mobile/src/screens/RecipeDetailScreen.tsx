@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -36,14 +37,15 @@ import { tr2 } from '../lib/hardcoded-l10n';
 import { addPendingOp, applyCachedList, getConnNow } from '../lib/offline';
 import { cancelTempEntry, newTempId, settleTempEntry } from '../lib/temp-entries';
 import { applyJournalToRows, clearJournalOp, setJournalOp } from '../lib/optimistic-journal';
-import { LibraryRecipe, difficultyLabel, formatCuisine, recipeLines, totalMinutes } from '../lib/recipe';
+import { LibraryRecipe, difficultyLabel, formatCuisine, formatDiet, recipeLines, totalMinutes } from '../lib/recipe';
 import { getRecipeTranslation, rememberRecipeTranslation } from '../lib/recipe-translation-cache';
 import { getRememberedRecipe, rememberRecipe } from '../lib/recipe-store';
 import { TutorialTarget } from '../components/TutorialTarget';
 import { tutorialAction, useTutorialTarget } from '../lib/tutorial';
+import { imageSource } from '../lib/image-url';
 
 const HERO_H = 250;
-type TileOrigin = { x: number; y: number; width: number; height: number };
+type TileOrigin = { x: number; y: number; width: number; height: number; thumb?: number };
 
 export function RecipeDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -146,58 +148,105 @@ export function RecipeDetailScreen({ route, navigation }: any) {
   // keeps the server list in sync with the intended state in the meantime.
   const saveIntent = useRef<boolean | null>(null);
   const isSaved = (saveOptimistic ?? savedOnServer ?? false) && detailSource !== 'mine';
-  // Open: the tapped card image grows into the full hero, then the texts
-  // follow quickly one after another. Close: the page shrinks back to the card.
-  const enter = useRef(new Animated.Value(0)).current;
-  const ghost = useRef(new Animated.Value(1)).current;
-  const [ghostOn, setGhostOn] = useState<boolean>(!!originRect);
-  const reveal = useRef(Array.from({ length: 5 }, () => new Animated.Value(0))).current;
-  const exit = useRef(new Animated.Value(0)).current;
+  // Clean shared-element transition:
+  // Open: the page background fades in, the tapped card image grows into the
+  // hero (flight 1 -> 0), then texts and action bar follow in one short rise.
+  // Close: the same flight runs backwards to the card while the page fades,
+  // so the library or kitchen list is visible again underneath.
+  const hasOrigin = !!originRect && winW > 0;
+  const flight = useRef(new Animated.Value(hasOrigin ? 1 : 0)).current;
+  const scrim = useRef(new Animated.Value(hasOrigin ? 0 : 1)).current;
+  const content = useRef(new Animated.Value(0)).current;
+  const chrome = useRef(new Animated.Value(hasOrigin ? 0 : 1)).current;
+  const [ghostOn, setGhostOn] = useState<boolean>(hasOrigin);
+  // The long detail body mounts only after the hero flight has started, so the
+  // flight animates on an idle JS thread (no stutter while the recipe renders).
+  const [contentMounted, setContentMounted] = useState<boolean>(!hasOrigin);
+  const heroReadyRef = useRef(!hasOrigin);
+  const flightDoneRef = useRef(!hasOrigin);
   const leavingRef = useRef(false);
   const leftRef = useRef(false);
 
   useEffect(() => {
-    const hasGhost = !!originRect && winW > 0;
-    if (hasGhost) {
+    let cancelled = false;
+    let mountTimer: any = null;
+    let swapTimer: any = null;
+    const revealChrome = () => {
+      if (cancelled || leavingRef.current) return;
+      setGhostOn(false);
+      Animated.timing(chrome, { toValue: 1, duration: 180, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+    };
+    if (hasOrigin) {
       setGhostOn(true);
-      ghost.setValue(1);
-      enter.setValue(1);
-      Animated.timing(ghost, {
+      flight.setValue(1);
+      scrim.setValue(0);
+      content.setValue(0);
+      chrome.setValue(0);
+      Animated.timing(scrim, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: false,
+      }).start();
+      Animated.timing(flight, {
         toValue: 0,
         duration: 420,
-        easing: Easing.out(Easing.cubic),
+        easing: Easing.bezier(0.22, 0.82, 0.24, 1),
         useNativeDriver: false,
       }).start(({ finished }) => {
-        if (finished) setGhostOn(false);
+        if (!finished || cancelled) return;
+        flightDoneRef.current = true;
+        // Swap the thumbnail ghost for the real hero only once its full image is
+        // ready; a fallback timer prevents an endless ghost on slow networks.
+        if (heroReadyRef.current) revealChrome();
+        else swapTimer = setTimeout(revealChrome, 600);
       });
+      mountTimer = setTimeout(() => {
+        if (cancelled || leavingRef.current) return;
+        setContentMounted(true);
+        Animated.timing(content, {
+          toValue: 1,
+          duration: 330,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }).start();
+      }, 150);
     } else {
       setGhostOn(false);
-      enter.setValue(0);
-      Animated.timing(enter, {
-        toValue: 1,
-        duration: 320,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start();
+      setContentMounted(true);
+      scrim.setValue(1);
+      content.setValue(0);
+      Animated.parallel([
+        Animated.timing(content, {
+          toValue: 1,
+          duration: 340,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(chrome, { toValue: 1, duration: 220, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      ]).start();
     }
-    const startDelay = hasGhost ? 170 : 80;
-    const anims = reveal.map((v, i) =>
-      Animated.spring(v, {
-        toValue: 1,
-        delay: startDelay + i * 55,
-        damping: 18,
-        stiffness: 215,
-        mass: 0.72,
-        useNativeDriver: true,
-      }),
-    );
-    Animated.parallel(anims).start();
     return () => {
-      ghost.stopAnimation();
-      reveal.forEach((v) => v.stopAnimation());
+      cancelled = true;
+      clearTimeout(mountTimer);
+      clearTimeout(swapTimer);
+      flight.stopAnimation();
+      scrim.stopAnimation();
+      content.stopAnimation();
+      chrome.stopAnimation();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const onHeroLoaded = useCallback(() => {
+    if (heroReadyRef.current) return;
+    heroReadyRef.current = true;
+    if (flightDoneRef.current && !leavingRef.current) {
+      // Hero image finished after the flight: reveal it right away.
+      setGhostOn(false);
+      Animated.timing(chrome, { toValue: 1, duration: 180, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+    }
+  }, [chrome]);
 
   // Closing animation in every direction (back button, system back, gestures).
   useEffect(() => {
@@ -207,22 +256,36 @@ export function RecipeDetailScreen({ route, navigation }: any) {
       e.preventDefault();
       if (leavingRef.current) return;
       leavingRef.current = true;
-      Animated.timing(exit, {
-        toValue: 1,
-        duration: 240,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }).start(() => {
+      const go = () => {
         leftRef.current = true;
         navigation.dispatch(e.data.action);
-      });
+      };
+      if (hasOrigin) {
+        flightDoneRef.current = false;
+        setGhostOn(true);
+        flight.setValue(0);
+        // Keep the page filled while the image shrinks back to its card; the
+        // list replaces this screen the moment the image has landed.
+        Animated.parallel([
+          Animated.timing(flight, {
+            toValue: 1,
+            duration: 320,
+            easing: Easing.bezier(0.4, 0, 0.2, 1),
+            useNativeDriver: false,
+          }),
+          Animated.timing(chrome, { toValue: 0, duration: 120, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+          Animated.timing(content, { toValue: 0, duration: 180, delay: 40, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+        ]).start(go);
+      } else {
+        Animated.parallel([
+          Animated.timing(scrim, { toValue: 0, duration: 220, easing: Easing.in(Easing.quad), useNativeDriver: false }),
+          Animated.timing(content, { toValue: 0, duration: 180, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+          Animated.timing(chrome, { toValue: 0, duration: 160, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+        ]).start(go);
+      }
     });
     return unsub;
-  }, [navigation, exit]);
-  const revealStyle = (i: number) => ({
-    opacity: reveal[i],
-    transform: [{ translateY: reveal[i].interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
-  });
+  }, [navigation, hasOrigin, flight, scrim, content, chrome]);
   const savePop = useRef(new Animated.Value(1)).current;
   const ripple = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -372,7 +435,7 @@ export function RecipeDetailScreen({ route, navigation }: any) {
 
   const addIngredientsToList = async () => {
     if (!recipe || addToListRef.current) return;
-    const names = recipeLines(recipe.ingredients);
+    const names = recipeLines(translated?.ingredients?.length ? translated.ingredients : recipe.ingredients);
     if (names.length === 0) {
       Alert.alert(t('s.xNothingToAdd'), tr2('Dieses Rezept hat keine Zutatenliste.', 'This recipe has no listed ingredients.', lang));
       return;
@@ -511,24 +574,22 @@ export function RecipeDetailScreen({ route, navigation }: any) {
     ? (recipe as any).guides
     : Array.isArray(routeGuides) ? routeGuides : []) ?? [];
 
-  const exitOpacity = originRect
-    ? exit.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 1, 0] })
-    : exit.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-  const exitTransform: any[] = originRect
-    ? [
-        { translateX: exit.interpolate({ inputRange: [0, 1], outputRange: [0, originRect.x + originRect.width / 2 - winW / 2] }) },
-        { translateY: exit.interpolate({ inputRange: [0, 1], outputRange: [0, originRect.y + originRect.height / 2 - HERO_H / 2] }) },
-        { scale: exit.interpolate({ inputRange: [0, 1], outputRange: [1, Math.max(0.25, Math.min(0.55, originRect.width / Math.max(1, winW)))] }) },
-      ]
-    : [
-        { scale: exit.interpolate({ inputRange: [0, 1], outputRange: [1, 0.96] }) },
-        { translateY: exit.interpolate({ inputRange: [0, 1], outputRange: [0, 18] }) },
-      ];
+  const contentStyle = {
+    opacity: content,
+    transform: [{ translateY: content.interpolate({ inputRange: [0, 1], outputRange: [22, 0] }) }],
+  };
+  const heroShown = hasOrigin ? !ghostOn : true;
+  // The ghost uses the same cached thumbnail as the grid card, so its very
+  // first frame is the card photo (no placeholder flash, no async crop lookup).
+  const ghostImage = recipe.imageUrl ? imageSource(recipe.imageUrl, originRect?.thumb ?? 260) : undefined;
 
   return (
-    <Animated.View
-      style={{ flex: 1, backgroundColor: colors.bg, opacity: exitOpacity, transform: exitTransform }}
-    >
+    <Animated.View style={{ flex: 1 }}>
+      {/* Page background: fades in over the list, fades away on close. */}
+      <Animated.View
+        pointerEvents="none"
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.bg, opacity: scrim }}
+      />
       <ScrollView
         ref={scrollRef}
         contentContainerStyle={{ paddingBottom: 190 + insets.bottom }}
@@ -542,55 +603,48 @@ export function RecipeDetailScreen({ route, navigation }: any) {
         }}
         scrollEventThrottle={16}
       >
-        <Animated.View
-          style={{
-            opacity: ghostOn ? 0 : originRect ? 1 : enter,
-            overflow: 'hidden',
-            transform: originRect
-              ? []
-              : [
-                  { scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) },
-                  { translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) },
-                ],
-          }}
-        >
-          <RecipeImage uri={recipe.imageUrl} style={{ width: '100%', height: HERO_H }} />
-          {recipe.imageCredit ? (
-            <View
-              pointerEvents="none"
-              style={{ position: 'absolute', top: insets.top + 14, left: 64, right: 64, alignItems: 'center' }}
-            >
-              <Text
-                numberOfLines={2}
-                style={{
-                  fontSize: 9,
-                  lineHeight: 12,
-                  color: '#FFFFFF',
-                  backgroundColor: 'rgba(0,0,0,0.45)',
-                  paddingHorizontal: 6,
-                  paddingVertical: 2,
-                  borderRadius: 6,
-                  overflow: 'hidden',
-                  textAlign: 'center',
-                }}
+        <View style={{ height: HERO_H }}>
+          <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: heroShown ? 1 : 0 }}>
+            <RecipeImage uri={recipe.imageUrl} onLoad={onHeroLoaded} style={{ width: '100%', height: HERO_H }} />
+            {recipe.imageCredit ? (
+              <View
+                pointerEvents="none"
+                style={{ position: 'absolute', top: insets.top + 14, left: 64, right: 64, alignItems: 'center' }}
               >
-                {`© ${recipe.imageCredit.replace(' / ', ' · ')}`}
-              </Text>
-            </View>
-          ) : null}
-          <View style={{ position: 'absolute', top: insets.top + 10, left: 12, flexDirection: 'row', gap: 8 }}>
-            <Pressable ref={backTarget.ref as any} collapsable={false} onPress={backTarget.onPress} style={roundBtn}>
-              <ArrowLeft size={20} color={colors.textPrimary} strokeWidth={2.2} />
-            </Pressable>
-            {detailSource !== 'mine' && recipe.imageUrl ? (
-              <ReportPhotoButton recipeKey={recipeKey} recipeTitle={recipe.title} imageUrl={recipe.imageUrl} />
+                <Text
+                  numberOfLines={2}
+                  style={{
+                    fontSize: 9,
+                    lineHeight: 12,
+                    color: '#FFFFFF',
+                    backgroundColor: 'rgba(0,0,0,0.45)',
+                    paddingHorizontal: 6,
+                    paddingVertical: 2,
+                    borderRadius: 6,
+                    overflow: 'hidden',
+                    textAlign: 'center',
+                  }}
+                >
+                  {`© ${recipe.imageCredit.replace(' / ', ' · ')}`}
+                </Text>
+              </View>
             ) : null}
-          </View>
-          <View style={{ position: 'absolute', top: insets.top + 10, right: 12 }}>
-            <MenuOrb tone="light" />
-          </View>
-        </Animated.View>
+            <Animated.View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + 10, left: 12, flexDirection: 'row', gap: 8, opacity: chrome }}>
+              <Pressable ref={backTarget.ref as any} collapsable={false} onPress={backTarget.onPress} style={roundBtn} accessibilityRole="button" accessibilityLabel={t('common.back')}>
+                <ArrowLeft size={20} color={colors.textPrimary} strokeWidth={2.2} />
+              </Pressable>
+              {detailSource !== 'mine' && recipe.imageUrl ? (
+                <ReportPhotoButton recipeKey={recipeKey} recipeTitle={recipe.title} imageUrl={recipe.imageUrl} />
+              ) : null}
+            </Animated.View>
+            <Animated.View style={{ opacity: chrome, position: 'absolute', top: insets.top + 10, right: 12 }}>
+              <MenuOrb tone="light" />
+            </Animated.View>
+          </Animated.View>
+        </View>
 
+        {contentMounted ? (
+        <Animated.View style={contentStyle}>
         {stepPhotos.length ? (
           <View style={{ paddingHorizontal: 18 }}>
             <StepPhotoStrip
@@ -614,10 +668,10 @@ export function RecipeDetailScreen({ route, navigation }: any) {
         />
 
         <View style={{ paddingHorizontal: 18, marginTop: 24 }}>
-          <Animated.View style={revealStyle(0)}>
+          <View>
             <Text style={{ fontSize: 13, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: colors.accentInk }}>
               {formatCuisine(recipe.cuisine)}
-              {recipe.dietaryRestrictions?.length ? ` · ${recipe.dietaryRestrictions.join(' · ')}` : ''}
+              {recipe.dietaryRestrictions?.length ? ` · ${recipe.dietaryRestrictions.map((d: string) => formatDiet(d)).join(' · ')}` : ''}
             </Text>
             <Text style={{ fontSize: 27, fontWeight: '800', color: colors.textPrimary, fontFamily: 'serif', letterSpacing: -0.4, marginTop: 5, lineHeight: 34 }}>
               {view.title}
@@ -625,17 +679,17 @@ export function RecipeDetailScreen({ route, navigation }: any) {
             {view.description ? (
               <Text style={{ fontSize: 14, lineHeight: 21, color: colors.textSecondary, marginTop: 8 }}>{view.description}</Text>
             ) : null}
-          </Animated.View>
+          </View>
 
-          <Animated.View style={[revealStyle(1), { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }]}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
             <MetaPill icon={<Clock3 size={13} color={colors.accentInk} />} text={`${Number(recipe.prepTime) || 0} ${t('common.min')} ${t('recipe.prepTime')}`} />
             {recipe.cookTime ? <MetaPill icon={<Clock3 size={13} color={colors.accentInk} />} text={`${recipe.cookTime} ${t('common.min')} ${t('recipe.cookTime')}`} /> : null}
             <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: diff.bg }}>
               <Text style={{ fontSize: 12, fontWeight: '700', color: diff.fg }}>{difficultyLabel(recipe.difficulty)}</Text>
             </View>
-          </Animated.View>
+          </View>
 
-          <Animated.View style={revealStyle(2)}>
+          <View>
             {hasNutrition ? (
               <GlassCard pad={10} radius={20} style={{ marginTop: 16 }}>
                 <View style={{ flexDirection: 'row' }}>
@@ -646,9 +700,9 @@ export function RecipeDetailScreen({ route, navigation }: any) {
                 </View>
               </GlassCard>
             ) : null}
-          </Animated.View>
+          </View>
 
-          <Animated.View style={revealStyle(3)}>
+          <View>
           <SectionLabel style={{ marginTop: 20 }}>{t('recipe.ingredients')}</SectionLabel>
           <TutorialTarget id="tut-detail-ingredients">
             <GlassCard pad={16} radius={20} variant="solid">
@@ -661,9 +715,9 @@ export function RecipeDetailScreen({ route, navigation }: any) {
             {!recipeLines(view.ingredients).length ? <Text style={{ color: colors.textSecondary }}>{t('s.xNoIngredients')}</Text> : null}
             </GlassCard>
           </TutorialTarget>
-          </Animated.View>
+          </View>
 
-          <Animated.View style={revealStyle(4)}>
+          <View>
           <SectionLabel style={{ marginTop: 20 }}>{t('recipe.steps')}</SectionLabel>
           {recipeLines(view.steps).map((step: string, i: number) => {
             const guide = stepGuides[i];
@@ -722,8 +776,10 @@ export function RecipeDetailScreen({ route, navigation }: any) {
               </Pressable>
             </View>
           ) : null}
-          </Animated.View>
+          </View>
         </View>
+        </Animated.View>
+        ) : null}
       </ScrollView>
 
       {ghostOn && originRect ? (
@@ -731,18 +787,27 @@ export function RecipeDetailScreen({ route, navigation }: any) {
           pointerEvents="none"
           style={{
             position: 'absolute',
+            left: originRect.x,
+            top: originRect.y,
+            width: originRect.width,
+            height: originRect.height,
             zIndex: 500,
             elevation: 500,
             overflow: 'hidden',
-            backgroundColor: colors.card,
-            left: ghost.interpolate({ inputRange: [0, 1], outputRange: [0, originRect.x] }),
-            top: ghost.interpolate({ inputRange: [0, 1], outputRange: [0, originRect.y] }),
-            width: ghost.interpolate({ inputRange: [0, 1], outputRange: [winW, originRect.width] }),
-            height: ghost.interpolate({ inputRange: [0, 1], outputRange: [HERO_H, originRect.height] }),
-            borderRadius: ghost.interpolate({ inputRange: [0, 1], outputRange: [0, 20] }),
-          }}
+            backgroundColor: colors.accentSoft,
+            transformOrigin: 'top left',
+            transform: [
+              { translateX: flight.interpolate({ inputRange: [0, 1], outputRange: [-originRect.x, 0] }) },
+              { translateY: flight.interpolate({ inputRange: [0, 1], outputRange: [-originRect.y, 0] }) },
+              { scaleX: flight.interpolate({ inputRange: [0, 1], outputRange: [winW / originRect.width, 1] }) },
+              { scaleY: flight.interpolate({ inputRange: [0, 1], outputRange: [HERO_H / originRect.height, 1] }) },
+            ],
+            borderRadius: flight.interpolate({ inputRange: [0, 1], outputRange: [0, 20] }),
+          } as any}
         >
-          <RecipeImage uri={recipe.imageUrl} style={{ width: '100%', height: '100%' }} />
+          {ghostImage ? (
+            <Image source={ghostImage as any} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
+          ) : null}
         </Animated.View>
       ) : null}
 
@@ -765,7 +830,14 @@ export function RecipeDetailScreen({ route, navigation }: any) {
         onClose={() => setCollectionPickerOpen(false)}
       />
 
-      <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 12 + insets.bottom, backgroundColor: colors.header, borderTopWidth: 1, borderTopColor: colors.cardBorder }}>
+      <Animated.View
+        style={{
+          position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 12 + insets.bottom,
+          backgroundColor: colors.header, borderTopWidth: 1, borderTopColor: colors.cardBorder,
+          opacity: chrome,
+          transform: [{ translateY: chrome.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
+        }}
+      >
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {detailSource !== 'mine' ? (
             <Pressable
@@ -824,7 +896,7 @@ export function RecipeDetailScreen({ route, navigation }: any) {
           ) : null}
         </View>
         <AppButton label={t('dialog.startCooking')} variant="dark" style={{ marginTop: 8 }} icon={<Flame size={18} color={colors.darkButtonText} />} onPress={startCooking} />
-      </View>
+      </Animated.View>
 
       <Modal visible={logOpen} transparent animationType="fade" onRequestClose={() => setLogOpen(false)}>
         <View style={{ flex: 1, backgroundColor: colors.overlayStrong, alignItems: 'center', justifyContent: 'center', padding: 22 }}>

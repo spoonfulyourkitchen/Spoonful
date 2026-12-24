@@ -3,19 +3,22 @@ import { AccessibilityInfo } from 'react-native';
 import { applyTheme, getThemeId, themeById } from '../theme';
 
 /**
- * Fast ink-wipe theme change.
+ * Ink-wipe theme change (~2 s).
  *
  * On the web the current page is frozen as a snapshot layer on top of the
  * live app. The new theme is applied right away underneath, then the old
- * snapshot is cut away by a soft circle that grows from the tapped card.
+ * snapshot is swept away by a soft ink front that grows from the tapped card.
  * Background, cards, buttons and accents therefore switch to the new theme
- * exactly when the ink front reaches them.
+ * exactly when the ink front reaches them. The soft, wide gradient makes the
+ * colour flow visible as ink running over the page.
  *
  * On native (or with reduced motion) the theme switches cleanly in one step.
  */
 
-const INK_MS = 680;
-const FEATHER = 18;
+const INK_MS = 1950;
+const FEATHER = 150;
+/** Extra radius past the farthest screen corner so the ink fully clears. */
+const CLEAR_MARGIN = 90;
 
 type InkRequest = { key: number; targetId: string; x: number; y: number };
 
@@ -47,6 +50,11 @@ function readReducedMotionSync(): boolean {
     if (mq) return !!mq.matches;
   } catch {}
   return false;
+}
+
+/** Slow-in, slow-out curve so the ink front stays readable for the full run. */
+function easeInk(t: number): number {
+  return 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, t)));
 }
 
 export function ThemeInkHost() {
@@ -155,7 +163,7 @@ export function ThemeInkHost() {
     } catch {}
 
     // Switch the real app right away: the snapshot on top hides it until the
-    // growing circle uncovers each part.
+    // growing ink front uncovers each part.
     applyTheme(targetId);
 
     const vw = Number(win.innerWidth) || 1000;
@@ -167,7 +175,9 @@ export function ThemeInkHost() {
         Math.hypot(x, vh - y),
         Math.hypot(vw - x, vh - y),
         1,
-      ) + FEATHER * 2;
+      ) +
+      FEATHER +
+      CLEAR_MARGIN;
 
     const now = () => (win.performance?.now ? win.performance.now() : Date.now());
     const start = now();
@@ -189,9 +199,16 @@ export function ThemeInkHost() {
     const frame = () => {
       if (cancelled) return;
       const t = Math.min(1, (now() - start) / INK_MS);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const r = maxR * eased;
-      const mask = `radial-gradient(circle at ${x}px ${y}px, rgba(0,0,0,0) ${r}px, rgba(0,0,0,0.4) ${r + FEATHER * 0.45}px, rgb(0,0,0) ${r + FEATHER}px)`;
+      const r = maxR * easeInk(t);
+      // Wide, multi-stop feather: clear behind the front, soft ink gradient at
+      // the edge so the colour flow reads as ink running over the page.
+      const mask =
+        `radial-gradient(circle at ${x}px ${y}px,` +
+        ` rgba(0,0,0,0) ${Math.max(0, r - FEATHER)}px,` +
+        ` rgba(0,0,0,0.18) ${Math.max(0, r - FEATHER * 0.62)}px,` +
+        ` rgba(0,0,0,0.52) ${Math.max(0, r - FEATHER * 0.3)}px,` +
+        ` rgba(0,0,0,0.86) ${r}px,` +
+        ` rgb(0,0,0) ${r + FEATHER * 0.5}px)`;
       clone.style.setProperty('-webkit-mask-image', mask);
       clone.style.setProperty('mask-image', mask);
       if (t < 1) {

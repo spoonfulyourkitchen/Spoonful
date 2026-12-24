@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 
 import { ChefHat, Clock3, Dumbbell, Leaf, Minus, Plus, Send, SlidersHorizontal, Sparkles, Sprout, Trash2, Video, WheatOff, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAction, useMutation, useQuery } from '../lib/convex-auth';
 import { api } from '../lib/api';
@@ -82,6 +83,7 @@ function newRecipeId(): string {
 }
 
 export function AssistantScreen() {
+  const insets = useSafeAreaInsets();
   const generate = useAction(api.ai.generateRecipe);
   const profile = useQuery(api.users.currentUser) as any;
   const localPrefs = useLocalPrefs();
@@ -225,21 +227,40 @@ export function AssistantScreen() {
     { value: 'microwave', label: 'microwave' },
   ];
   const { width: AW } = useWindowDimensions();
+  // Three-card pager: the cards follow the finger 1:1 (soft resistance at the
+  // ends), neighbours shrink and dim slightly, and release snaps to the card
+  // nearest to the projected position (drag distance + fling).
   const pageX = useRef(new Animated.Value(0)).current;
   const pageRef = useRef(0);
+  const pagePos = useRef(0);
+  const dragStart = useRef(0);
+  const dotAnim = useRef([new Animated.Value(1), new Animated.Value(0), new Animated.Value(0)]).current;
+
+  useEffect(() => {
+    const id = pageX.addListener(({ value }) => {
+      pagePos.current = value;
+    });
+    return () => pageX.removeListener(id);
+  }, [pageX]);
 
   const settle = (index: number) => {
     const clamped = index < 0 ? 0 : index > 2 ? 2 : index;
     pageRef.current = clamped;
     setMode(clamped === 2 ? 'video' : clamped === 1 ? 'describe' : 'ingredients');
+    dotAnim.forEach((v, i) => {
+      Animated.spring(v, { toValue: i === clamped ? 1 : 0, damping: 18, stiffness: 260, mass: 0.6, useNativeDriver: false }).start();
+    });
     Animated.spring(pageX, {
       toValue: -clamped * AW,
-      useNativeDriver: true,
-      friction: 9,
-      tension: 70,
+      damping: 23,
+      stiffness: 205,
+      mass: 0.85,
       overshootClamping: true,
+      useNativeDriver: false,
     }).start();
   };
+  const settleRef = useRef(settle);
+  settleRef.current = settle;
 
   
 
@@ -259,40 +280,35 @@ export function AssistantScreen() {
     pageX.setValue(-pageRef.current * AW);
   }, [AW, pageX]);
 
-  
-  const pageDots = (active: number) => (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-      <Pressable onPress={() => settle(0)} hitSlop={10} style={{ flex: 1 }}>
-        <View style={{ height: 4, borderRadius: 2, backgroundColor: active === 0 ? colors.accent : colors.surfaceMuted }} />
-      </Pressable>
-      <Pressable onPress={() => settle(1)} hitSlop={10} style={{ flex: 1 }}>
-        <View style={{ height: 4, borderRadius: 2, backgroundColor: active === 1 ? colors.accent : colors.surfaceMuted }} />
-      </Pressable>
-      <Pressable onPress={() => settle(2)} hitSlop={10} style={{ flex: 1 }}>
-        <View style={{ height: 4, borderRadius: 2, backgroundColor: active === 2 ? colors.accent : colors.surfaceMuted }} />
-      </Pressable>
-    </View>
-  );
-
   const pan = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+      onMoveShouldSetPanResponderCapture: (_e, g) => Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
+      onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        pageX.stopAnimation((v: number) => {
+          pagePos.current = v;
+          dragStart.current = v;
+        });
+      },
       onPanResponderMove: (_e, g) => {
-        const base = -pageRef.current * AW;
-        let next = base + g.dx;
-        if (next > 0) next *= 0.35;
-        else if (next < -2 * AW) next = -2 * AW + (next + 2 * AW) * 0.35;
+        const raw = dragStart.current + g.dx;
+        let next = raw;
+        if (raw > 0) next = raw * 0.28;
+        else if (raw < -2 * AW) next = -2 * AW + (raw + 2 * AW) * 0.28;
         pageX.setValue(next);
       },
       onPanResponderRelease: (_e, g) => {
-        const base = -pageRef.current * AW;
-        const next = base + g.dx;
-        const flung = Math.abs(g.vx) > 0.45;
-        if ((flung && g.vx < 0) || (!flung && next < -AW * 0.35)) settle(pageRef.current + 1);
-        else if ((flung && g.vx > 0) || (!flung && next > AW * 0.35)) settle(pageRef.current - 1);
-        else settle(pageRef.current);
+        const raw = dragStart.current + g.dx;
+        const clampedRaw = Math.max(-2 * AW, Math.min(0, raw));
+        const pos = -clampedRaw / Math.max(1, AW);
+        const flung = Math.abs(g.vx) > 0.35;
+        const target = flung
+          ? (g.vx < 0 ? Math.ceil(pos - 0.02) : Math.floor(pos + 0.02))
+          : Math.round(pos);
+        settleRef.current(Math.max(0, Math.min(2, target)));
       },
-      onPanResponderTerminate: () => settle(pageRef.current),
+      onPanResponderTerminate: () => settleRef.current(pageRef.current),
     }),
   ).current;
 
@@ -486,9 +502,9 @@ export function AssistantScreen() {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 28 }} keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled onScroll={tabScrollHandler} scrollEventThrottle={16}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom }} keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled onScroll={tabScrollHandler} scrollEventThrottle={16}>
         <ExpandableHero
-          eyebrow="Spoonful · AI Chef"
+          eyebrow={tr2('Spoonful · KI-Chef', 'Spoonful · AI Chef', lang)}
           title={t('assistant.title')}
           hintLabel={tr2('Weiter ziehen', 'Pull down for more', lang)}
           onOpenAll={() => setFiltersOpen(true)}
@@ -496,7 +512,7 @@ export function AssistantScreen() {
           groups={[
             {
               key: 'ai-more',
-              render: (anim: Animated.Value) => {
+              render: (anim: Animated.AnimatedInterpolation<number>) => {
                 const extra = [
                   { key: 'high-protein', label: tr2('Proteinreich', 'High protein', lang), Icon: Dumbbell, active: prefs.includes('high-protein'), toggle: () => togglePref('high-protein') },
                   { key: 'gluten-free', label: tr2('Glutenfrei', 'Gluten-free', lang), Icon: WheatOff, active: prefs.includes('gluten-free'), toggle: () => togglePref('gluten-free') },
@@ -542,67 +558,101 @@ export function AssistantScreen() {
           </View>
         </ExpandableHero>
 
-        
-
-          
-
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2, marginBottom: 10 }}>
+          {[0, 1, 2].map((i) => {
+            const active = (mode === 'video' ? 2 : mode === 'describe' ? 1 : 0) === i;
+            return (
+              <Pressable
+                key={i}
+                onPress={() => settleRef.current(i)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={`${tr2('Karte', 'Card', lang)} ${i + 1}`}
+                style={{ flex: 1, paddingVertical: 6 }}
+              >
+                <Animated.View
+                  style={{
+                    height: dotAnim[i].interpolate({ inputRange: [0, 1], outputRange: [4, 6] }),
+                    borderRadius: 3,
+                    backgroundColor: active ? colors.accent : colors.surfaceMuted,
+                    opacity: active ? 1 : 0.9,
+                  }}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
 
         <View style={{ overflow: 'hidden', marginHorizontal: -18 }} {...pan.panHandlers}>
-        <Animated.View style={{ width: AW * 3, flexDirection: 'row', transform: [{ translateX: pageX }] }}>
+          <Animated.View style={{ width: AW * 3, flexDirection: 'row', transform: [{ translateX: pageX }] }}>
+            <Animated.View
+              style={{
+                width: AW, paddingHorizontal: 18, minHeight: PAGE_MIN,
+                opacity: pageX.interpolate({ inputRange: [-AW, 0, AW], outputRange: [0.35, 1, 0.35], extrapolate: 'clamp' }),
+                transform: [{ scale: pageX.interpolate({ inputRange: [-AW, 0, AW], outputRange: [0.95, 1, 0.95], extrapolate: 'clamp' }) }],
+              }}
+            >
+              <GlassCard pad={16} radius={22} style={{ minHeight: PAGE_MIN - 26 }}>
+                <Text style={fieldLabel}>{t('s.chefIngredientsAvail')}</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+                  {ingredients.map((ing) => (
+                    <Chip key={ing} label={quickIngredientLabel(lang, ing)} active onPress={() => removeIng(ing)} icon={<Text style={{ color: colors.accentText, fontWeight: '800' }}>×</Text>} />
+                  ))}
+                </View>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <TextField value={draft} onChangeText={setDraft} placeholder={t('s.chefIngredientPh')} onSubmitEditing={() => addIngredient(draft)} style={{ marginBottom: 0 }} />
+                  </View>
+                  <Pressable onPress={() => addIngredient(draft)} style={({ pressed }) => [{ marginBottom: 14, borderRadius: 14, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent, opacity: pressed ? 0.8 : 1 }]}>
+                    <Send size={18} color={colors.accentText} strokeWidth={2.2} />
+                  </Pressable>
+                </View>
+                <Text style={[fieldLabel, { marginTop: 6 }]}>{t('s.chefSuggestions')}</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {QUICK.map((q) => (
+                    <Chip key={q} label={quickIngredientLabel(lang, q)} active={ingredients.includes(q)} onPress={() => addIngredient(q)} />
+                  ))}
+                </View>
+              </GlassCard>
+            </Animated.View>
 
-        <View style={{ width: AW, paddingHorizontal: 18, minHeight: PAGE_MIN }}>
-        {pageDots(pageRef.current)}
-        <GlassCard pad={16} radius={22} style={{ minHeight: PAGE_MIN - 26 }}>
-          <Text style={fieldLabel}>{t('s.chefIngredientsAvail')}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
-            {ingredients.map((ing) => (
-              <Chip key={ing} label={quickIngredientLabel(lang, ing)} active onPress={() => removeIng(ing)} icon={<Text style={{ color: colors.accentText, fontWeight: '800' }}>×</Text>} />
-            ))}
-          </View>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <View style={{ flex: 1 }}>
-              <TextField value={draft} onChangeText={setDraft} placeholder={t('s.chefIngredientPh')} onSubmitEditing={() => addIngredient(draft)} style={{ marginBottom: 0 }} />
-            </View>
-            <Pressable onPress={() => addIngredient(draft)} style={({ pressed }) => [{ marginBottom: 14, borderRadius: 14, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent, opacity: pressed ? 0.8 : 1 }]}>
-              <Send size={18} color={colors.accentText} strokeWidth={2.2} />
-            </Pressable>
-          </View>
-          <Text style={[fieldLabel, { marginTop: 6 }]}>{t('s.chefSuggestions')}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            {QUICK.map((q) => (
-              <Chip key={q} label={quickIngredientLabel(lang, q)} active={ingredients.includes(q)} onPress={() => addIngredient(q)} />
-            ))}
-          </View>
-        </GlassCard>
-        </View>
+            <Animated.View
+              style={{
+                width: AW, paddingHorizontal: 18, minHeight: PAGE_MIN,
+                opacity: pageX.interpolate({ inputRange: [-2 * AW, -AW, 0], outputRange: [0.35, 1, 0.35], extrapolate: 'clamp' }),
+                transform: [{ scale: pageX.interpolate({ inputRange: [-2 * AW, -AW, 0], outputRange: [0.95, 1, 0.95], extrapolate: 'clamp' }) }],
+              }}
+            >
+              <GlassCard pad={16} radius={22} style={{ minHeight: PAGE_MIN - 26 }}>
+                <Text style={fieldLabel}>{t('s.chefDescribe')}</Text>
+                <TextInput
+                  value={freeText}
+                  onChangeText={setFreeText}
+                  placeholder={t('s.xPhDescribe')}
+                  placeholderTextColor={colors.textSecondary}
+                  multiline
+                  style={{ minHeight: 110, textAlignVertical: 'top', borderRadius: 14, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.card, color: colors.textPrimary, padding: 12, fontSize: 15 }}
+                />
+              </GlassCard>
+            </Animated.View>
 
-        <View style={{ width: AW, paddingHorizontal: 18, minHeight: PAGE_MIN }}>
-        {pageDots(pageRef.current)}
-        <GlassCard pad={16} radius={22} style={{ minHeight: PAGE_MIN - 26 }}>
-          <Text style={fieldLabel}>{t('s.chefDescribe')}</Text>
-          <TextInput
-            value={freeText}
-            onChangeText={setFreeText}
-            placeholder={t('s.xPhDescribe')}
-            placeholderTextColor={colors.textSecondary}
-            multiline
-            style={{ minHeight: 110, textAlignVertical: 'top', borderRadius: 14, borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.card, color: colors.textPrimary, padding: 12, fontSize: 15 }}
-          />
-        </GlassCard>
-        </View>
-          <View style={{ width: AW, paddingHorizontal: 18, minHeight: PAGE_MIN }}>
-            {pageDots(pageRef.current)}
-            <GlassCard pad={16} radius={20} style={{ minHeight: PAGE_MIN - 26 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                <Video size={16} color={colors.accentInk} />
-                <Text style={{ fontSize: 13, fontWeight: '800', color: colors.textPrimary }}>{t('s.videoTitle')}</Text>
-              </View>
-              <TextField value={videoUrl} onChangeText={setVideoUrl} placeholder={t('s.videoUrlPh')} autoCapitalize="none" keyboardType="url" />
-              {videoFailed ? <Text style={[pageHint, { marginTop: 10 }]}>{t('s.videoNoRecipe')}</Text> : null}
-            </GlassCard>
-          </View>
-
-        </Animated.View>
+            <Animated.View
+              style={{
+                width: AW, paddingHorizontal: 18, minHeight: PAGE_MIN,
+                opacity: pageX.interpolate({ inputRange: [-3 * AW, -2 * AW, -AW], outputRange: [0.35, 1, 0.35], extrapolate: 'clamp' }),
+                transform: [{ scale: pageX.interpolate({ inputRange: [-3 * AW, -2 * AW, -AW], outputRange: [0.95, 1, 0.95], extrapolate: 'clamp' }) }],
+              }}
+            >
+              <GlassCard pad={16} radius={22} style={{ minHeight: PAGE_MIN - 26 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <Video size={16} color={colors.accentInk} />
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: colors.textPrimary }}>{t('s.videoTitle')}</Text>
+                </View>
+                <TextField value={videoUrl} onChangeText={setVideoUrl} placeholder={t('s.videoUrlPh')} autoCapitalize="none" keyboardType="url" />
+                {videoFailed ? <Text style={[pageHint, { marginTop: 10 }]}>{t('s.videoNoRecipe')}</Text> : null}
+              </GlassCard>
+            </Animated.View>
+          </Animated.View>
         </View>
 
         {mode === 'video' ? null : (
@@ -613,7 +663,7 @@ export function AssistantScreen() {
               <Minus size={14} color={colors.textPrimary} />
             </Pressable>
             <Text style={{ fontSize: 13, fontWeight: '800', color: colors.textPrimary, minWidth: 62, textAlign: 'center' }}>
-              {servings} {t('common.servingsUnit')}
+              {servings} {tr2(servings === 1 ? 'Portion' : 'Portionen', servings === 1 ? 'portion' : 'portions', lang)}
             </Text>
             <Pressable onPress={() => { const next = Math.min(12, servings + 1); setServings(next); void saveLocalPrefs({ householdSize: next }); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="plus">
               <Plus size={14} color={colors.textPrimary} />

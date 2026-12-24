@@ -13,6 +13,7 @@ export function CroppedImage({
   imageStyle,
   resizeMode = 'cover',
   onError,
+  onLoad,
   thumbWidth,
   cropVersion = 0,
 }: {
@@ -23,6 +24,7 @@ export function CroppedImage({
   imageStyle?: object;
   resizeMode?: 'cover' | 'contain' | 'stretch' | 'center';
   onError?: () => void;
+  onLoad?: () => void;
   
 
   thumbWidth?: number;
@@ -72,6 +74,7 @@ export function CroppedImage({
     if (src?.width > 0 && src?.height > 0) {
       setImgSize((prev) => (prev && prev.w === src.width && prev.h === src.height ? prev : { w: src.width, h: src.height }));
     }
+    onLoad?.();
   };
 
   useEffect(() => {

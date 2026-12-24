@@ -1130,7 +1130,7 @@ export function HouseholdScreen() {
       <ScrollView
         onScroll={tabScrollHandler}
         scrollEventThrottle={16}
-        contentContainerStyle={{ paddingBottom: 52 + insets.bottom }}
+        contentContainerStyle={{ paddingBottom: 96 + insets.bottom }}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} tintColor={colors.accent} />}
       >

@@ -14,7 +14,7 @@ export type RootStackParamList = {
   Theme: undefined;
   Settings: undefined;
   Admin: undefined;
-  RecipeDetail: { recipeId: string; title?: string; source?: string; recipe?: any; guides?: any; origin?: { x: number; y: number; width: number; height: number } };
+  RecipeDetail: { recipeId: string; title?: string; source?: string; recipe?: any; guides?: any; origin?: { x: number; y: number; width: number; height: number; thumb?: number } };
   RecipeForm: { recipe?: any; savedId?: string } | undefined;
   Cooking: {
     title?: string;

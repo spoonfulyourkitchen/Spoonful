@@ -71,8 +71,8 @@ export function ThemeScreen() {
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 10 }}>
                   <View style={{ flex: 1 }}>
-                    <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '700', color: theme.textPrimary, fontFamily: fonts.display }}>{themeText(lang, theme.id, 'name', theme.name)}</Text>
-                    <Text numberOfLines={1} style={{ fontSize: 12, color: theme.textSecondary, marginTop: 2 }}>{themeText(lang, theme.id, 'tag', theme.tagline)}</Text>
+                    <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '700', color: colors.textPrimary, fontFamily: fonts.display }}>{themeText(lang, theme.id, 'name', theme.name)}</Text>
+                    <Text numberOfLines={1} style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>{themeText(lang, theme.id, 'tag', theme.tagline)}</Text>
                   </View>
                   <View style={{ height: 34, flex: 0.7, borderRadius: nestedRadius(20, 12), backgroundColor: theme.cardBg, borderWidth: 1, borderColor: theme.cardBorder }} />
                   <View style={{ width: 30, height: 34, borderRadius: nestedRadius(20, 12), backgroundColor: theme.accent }} />

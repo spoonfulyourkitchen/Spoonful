@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, Text, View } from 'react-native';
-import { Bookmark, ChefHat, Folder, FolderPlus, Pencil, Play, Plus, Trash2, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ChefHat, Folder, FolderPlus, Pencil, Play, Plus, Trash2, X } from 'lucide-react-native';
 
 import { Alert } from '../lib/alert';
 import { useMutation, useQuery } from '../lib/convex-auth';
@@ -24,6 +25,7 @@ import { useTranslatedTexts } from '../lib/recipe-translation-cache';
 type KitchenItem = { kind: 'mine' | 'saved'; doc: any };
 
 export function MyRecipesScreen() {
+  const insets = useSafeAreaInsets();
   const mineLive = useQuery(api.recipes.list);
   const { data: mine, apply: applyMine } = useCachedList('mine', mineLive);
   const savedLive = useQuery(api.savedRecipes.list);
@@ -96,7 +98,7 @@ export function MyRecipesScreen() {
     />
   );
 
-  const openRecipe = (item: KitchenItem, origin?: { x: number; y: number; width: number; height: number }) =>
+  const openRecipe = (item: KitchenItem, origin?: { x: number; y: number; width: number; height: number; thumb?: number }) =>
     navigate('RecipeDetail', {
       recipeId: item.kind === 'saved' ? item.doc.recipeKey ?? item.doc._id : item.doc._id,
       title: item.doc.title,
@@ -215,26 +217,15 @@ export function MyRecipesScreen() {
           onOpenAll={() => setCollectionsOpen(true)}
           openAllLabel={tr2('Sammlungen verwalten', 'Manage collections', lang)}
         >
-          <View>
-            <View style={{ flexDirection: 'row' }}>
-              <HeroChip
-                label={`${t('saved.allSaved')} · ${countFor('all')}`}
-                active={active === 'all'}
-                onPress={() => setActive('all')}
-                style={{ flexGrow: 1 }}
-                renderIcon={(color) => <Bookmark size={13} color={color} strokeWidth={2.4} />}
-              />
+          {topColls.length ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {topColls.map((c) => (
+                <View key={c._id} style={{ flexGrow: 1, flexBasis: '47%' }}>
+                  {renderCollChip(c)}
+                </View>
+              ))}
             </View>
-            {topColls.length ? (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                {topColls.map((c) => (
-                  <View key={c._id} style={{ flexGrow: 1, flexBasis: '47%' }}>
-                    {renderCollChip(c)}
-                  </View>
-                ))}
-              </View>
-            ) : null}
-          </View>
+          ) : null}
         </ExpandableHero>
         <SearchField
           value={search}
@@ -265,7 +256,7 @@ export function MyRecipesScreen() {
           />
         </ScrollView>
       ) : (
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, gap: 12, paddingBottom: 28 }} onScroll={tabScrollHandler} scrollEventThrottle={16}>
+        <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, gap: 12, paddingBottom: 96 + insets.bottom }} onScroll={tabScrollHandler} scrollEventThrottle={16}>
           {filtered.map((item) => (
             <KitchenCard
               key={`${item.kind}-${item.doc._id}`}
@@ -330,7 +321,7 @@ function KitchenCard({
 }: {
   item: KitchenItem;
   title?: string;
-  openRecipe: (i: KitchenItem, origin?: { x: number; y: number; width: number; height: number }) => void;
+  openRecipe: (i: KitchenItem, origin?: { x: number; y: number; width: number; height: number; thumb?: number }) => void;
   editItem: (i: KitchenItem) => void;
   confirmDelete: (d: any) => void;
   removeSavedRecipe: (d: any) => void;
@@ -343,7 +334,7 @@ function KitchenCard({
     const node = imgRef.current;
     if (node?.measureInWindow) {
       node.measureInWindow((x: number, y: number, w: number, h: number) => {
-        openRecipe(item, w > 0 && h > 0 ? { x, y, width: w, height: h } : undefined);
+        openRecipe(item, w > 0 && h > 0 ? { x, y, width: w, height: h, thumb: 110 } : undefined);
       });
     } else {
       openRecipe(item);

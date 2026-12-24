@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -68,22 +68,26 @@ const SCREENS: Record<RootTabScreenNames, React.ComponentType<any>> = {
   Household: HouseholdScreen,
 };
 
+/** Bottom bar geometry shared with the screens (content padding). */
+export const TAB_BAR_OPEN = 68;
+export const TAB_BAR_SHRUNK = 58;
+
 /** Gold progress ring for the hold gesture. Draws clockwise from 12 o'clock. */
 function HoldRing({ progress }: { progress: number }) {
-  const size = 46;
-  const r = 20;
+  const size = 42;
+  const r = 18;
   const circumference = 2 * Math.PI * r;
   const dash = progress >= 1 ? 0.01 : Math.max(0.01, circumference * (1 - progress));
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', left: -1, top: -9, width: size, height: size }}>
+    <View pointerEvents="none" style={{ position: 'absolute', left: 7, top: -6, width: size, height: size }}>
       <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <Circle cx={size / 2} cy={size / 2} r={r} stroke="rgba(202,138,4,0.18)" strokeWidth={2.6} fill="none" />
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke="rgba(202,138,4,0.18)" strokeWidth={2.4} fill="none" />
         <Circle
           cx={size / 2}
           cy={size / 2}
           r={r}
           stroke="#ca8a04"
-          strokeWidth={2.6}
+          strokeWidth={2.4}
           fill="none"
           strokeLinecap="round"
           strokeDasharray={`${circumference} ${circumference}`}
@@ -95,7 +99,17 @@ function HoldRing({ progress }: { progress: number }) {
   );
 }
 
-function TabIcon({ name, focused, pressScale, pressed }: { name: RootTabScreenNames; focused: boolean; pressScale: Animated.Value; pressed: boolean }) {
+function TabIcon({
+  name,
+  focused,
+  pressScale,
+  pressed,
+}: {
+  name: RootTabScreenNames;
+  focused: boolean;
+  pressScale: Animated.Value;
+  pressed: boolean;
+}) {
   const Icon = ICONS[name];
   const scale = useRef(new Animated.Value(1)).current;
   const glow = useRef(new Animated.Value(focused ? 1 : 0)).current;
@@ -106,13 +120,12 @@ function TabIcon({ name, focused, pressScale, pressed }: { name: RootTabScreenNa
       Animated.timing(glow, { toValue: focused ? 1 : 0, duration: 180, useNativeDriver: true }).start();
       return;
     }
-    // Focused icon lands with a small bounce; idle icons settle softly.
     const seq = focused
       ? [
-          Animated.spring(scale, { toValue: 1.22, damping: 8, stiffness: 340, mass: 0.5, useNativeDriver: true }),
-          Animated.spring(scale, { toValue: 1.06, damping: 11, stiffness: 260, mass: 0.6, useNativeDriver: true }),
+          Animated.spring(scale, { toValue: 1.16, damping: 9, stiffness: 340, mass: 0.5, useNativeDriver: true }),
+          Animated.spring(scale, { toValue: 1.04, damping: 12, stiffness: 260, mass: 0.6, useNativeDriver: true }),
         ]
-      : [Animated.spring(scale, { toValue: 1, damping: 12, stiffness: 240, mass: 0.6, useNativeDriver: true })];
+      : [Animated.spring(scale, { toValue: 1, damping: 13, stiffness: 240, mass: 0.6, useNativeDriver: true })];
     Animated.parallel([
       Animated.sequence(seq),
       Animated.timing(glow, { toValue: focused ? 1 : 0, duration: 180, useNativeDriver: true }),
@@ -120,20 +133,20 @@ function TabIcon({ name, focused, pressScale, pressed }: { name: RootTabScreenNa
   }, [focused, scale, glow]);
   const lift = pressScale.interpolate({ inputRange: [0, 1], outputRange: [0, -2] });
   return (
-    <View style={{ width: 46, height: 28, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: 44, height: 27, alignItems: 'center', justifyContent: 'center' }}>
       <Animated.View
         style={{
           position: 'absolute',
-          width: 44,
-          height: 28,
-          borderRadius: 14,
+          width: 42,
+          height: 27,
+          borderRadius: 13.5,
           backgroundColor: colors.accentSoft,
           opacity: glow,
-          transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) }],
+          transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] }) }],
         }}
       />
       <Animated.View style={{ transform: [{ scale }, { translateY: lift }] }}>
-        <Icon size={22} strokeWidth={focused || pressed ? 2.6 : 2.1} color={focused ? colors.accentInk : colors.textSecondary} />
+        <Icon size={21} strokeWidth={focused || pressed ? 2.6 : 2.1} color={focused ? colors.accentInk : colors.textSecondary} />
       </Animated.View>
     </View>
   );
@@ -141,16 +154,24 @@ function TabIcon({ name, focused, pressScale, pressed }: { name: RootTabScreenNa
 
 function TabLabel({ name, focused }: { name: RootTabScreenNames; focused: boolean }) {
   const { t } = useTranslation();
+  const { width } = useWindowDimensions();
+  // RN Web ignores adjustsFontSizeToFit, so narrow screens get a slightly
+  // smaller label size to keep all six labels inside their equal columns.
+  const compact = width < 360;
   return (
     <Text
       style={{
-        fontSize: 12,
-        lineHeight: 15,
+        fontSize: compact ? 8.8 : width < 400 ? 10.2 : 10.8,
+        lineHeight: 14,
         fontWeight: focused ? '800' : '600',
+        letterSpacing: compact ? -0.15 : 0,
         color: focused ? colors.accentInk : colors.textSecondary,
         marginTop: 2,
+        textAlign: 'center',
       }}
       numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.78}
     >
       {t(TAB_KEY[name])}
     </Text>
@@ -160,17 +181,16 @@ function TabLabel({ name, focused }: { name: RootTabScreenNames; focused: boolea
 function TabButton({
   name,
   focused,
-  width,
   onPress,
   onOpenShortcuts,
+  shrink,
 }: {
   name: RootTabScreenNames;
   focused: boolean;
-  width: number;
   onPress: () => void;
   onOpenShortcuts: () => void;
+  shrink: Animated.Value;
 }) {
-  const { t } = useTranslation();
   const hold = useRef(new Animated.Value(0)).current;
   const holdValue = useRef(0);
   const [ringPct, setRingPct] = useState(0);
@@ -250,55 +270,37 @@ function TabButton({
       onPressOut={endPress}
       accessibilityRole="tab"
       accessibilityState={{ selected: focused }}
-      style={({ pressed }) => [
-        { width, alignItems: 'center', justifyContent: 'center', paddingVertical: 1 },
-        pressed && !isTracker && { opacity: 0.85 },
-      ]}
+      style={({ pressed }) => [{ flex: 1, height: '100%', alignItems: 'center', justifyContent: 'center' }, pressed && !isTracker && { opacity: 0.85 }]}
     >
-      <View style={{ alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, paddingVertical: 3, borderRadius: nestedRadius(18, 4) }}>
+      <Animated.View
+        style={{
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingHorizontal: 2,
+          transform: [{ scale: shrink.interpolate({ inputRange: [0, 1], outputRange: [1, 0.9] }) }],
+        }}
+      >
         <View style={{ alignItems: 'center', justifyContent: 'center' }}>
           {isTracker && (holding || ringPct > 0) ? <HoldRing progress={ringPct} /> : null}
           <TabIcon name={name} focused={focused} pressScale={pressScale} pressed={holding} />
         </View>
         <TabLabel name={name} focused={focused} />
-      </View>
+      </Animated.View>
     </Pressable>
   );
 }
 
-function ScrollableTabBar({
-  state,
-  navigation,
-  onOpenShortcuts,
-  onCloseShortcuts,
-  onBarLayout,
-  onIndexSeen,
-}: any) {
+function AppTabBar({ state, navigation, onOpenShortcuts, onCloseShortcuts, onIndexSeen }: any) {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const itemW = Math.max(80, Math.round(width / 5));
-  const scrollRef = useRef<any>(null);
-  const bottomInset = Math.max(insets.bottom, 4);
-
-  const indicatorX = useRef(new Animated.Value(state.index * itemW)).current;
+  const bottomInset = Math.max(insets.bottom, 6);
+  const openH = TAB_BAR_OPEN + bottomInset;
+  const shrunkH = TAB_BAR_SHRUNK + bottomInset;
   const shrink = useRef(new Animated.Value(0)).current;
   const shrunkRef = useRef(false);
 
   useEffect(() => {
     onIndexSeen?.(state.index);
   }, [state.index, onIndexSeen]);
-
-  useEffect(() => {
-    Animated.spring(indicatorX, {
-      toValue: state.index * itemW,
-      damping: 18,
-      stiffness: 200,
-      mass: 0.7,
-      useNativeDriver: true,
-    }).start();
-    const x = Math.max(0, state.index * itemW - (width - itemW) / 2);
-    scrollRef.current?.scrollTo({ x, animated: true });
-  }, [state.index, itemW, width, indicatorX]);
 
   useEffect(() => {
     const unsub = subscribeTabScroll((y) => {
@@ -308,89 +310,59 @@ function ScrollableTabBar({
       shrunkRef.current = next;
       Animated.spring(shrink, {
         toValue: next ? 1 : 0,
-        damping: 20,
-        stiffness: 210,
-        mass: 0.75,
+        damping: 22,
+        stiffness: 220,
+        mass: 0.8,
         useNativeDriver: false,
       }).start();
     });
     return unsub;
   }, [shrink]);
 
-  const pillW = Math.max(56, itemW - 16);
-  const pillH = shrink.interpolate({ inputRange: [0, 1], outputRange: [53, 45] });
-  const contentScale = shrink.interpolate({ inputRange: [0, 1], outputRange: [1, 0.92] });
-  const barH = shrink.interpolate({
-    inputRange: [0, 1],
-    outputRange: [70 + bottomInset, 56 + bottomInset],
-  });
+  const height = shrink.interpolate({ inputRange: [0, 1], outputRange: [openH, shrunkH] });
 
   return (
-    <View
+    <Animated.View
       style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height,
         backgroundColor: colors.bottomBar,
         borderTopWidth: 1,
         borderTopColor: colors.cardBorder,
+        paddingHorizontal: 4,
+        paddingBottom: bottomInset,
+        flexDirection: 'row',
+        alignItems: 'stretch',
+        zIndex: 50,
+        elevation: 50,
+        shadowColor: '#1c1917',
+        shadowOpacity: 0.08,
+        shadowRadius: 14,
+        shadowOffset: { width: 0, height: -4 },
       }}
     >
-      <Animated.View
-        style={{
-          height: barH,
-          overflow: 'hidden',
-          justifyContent: 'center',
-        }}
-      >
-        <ScrollView
-          ref={scrollRef as any}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{
-            position: 'relative',
-            alignItems: 'center',
-            paddingLeft: 6,
-            paddingRight: 6,
-            paddingBottom: bottomInset,
-          }}
-        >
-          <Animated.View
-            pointerEvents="none"
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: pillW,
-              height: pillH,
-              borderRadius: 16,
-              backgroundColor: colors.accentSoft,
-              borderWidth: 1,
-              borderColor: colors.accentBorder,
-              transform: [{ translateX: Animated.add(indicatorX, 6 + 8) }],
+      {state.routes.map((route: any, index: number) => {
+        const focused = state.index === index;
+        const name = route.name as RootTabScreenNames;
+        return (
+          <TabButton
+            key={route.key}
+            name={name}
+            focused={focused}
+            shrink={shrink}
+            onOpenShortcuts={onOpenShortcuts}
+            onPress={() => {
+              onCloseShortcuts?.();
+              const ev = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+              if (!focused && !ev.defaultPrevented) navigation.navigate(route.name);
             }}
           />
-          <Animated.View style={{ flexDirection: 'row', alignItems: 'center', transform: [{ scale: contentScale }] }}>
-            {state.routes.map((route: any, index: number) => {
-              const focused = state.index === index;
-              const name = route.name as RootTabScreenNames;
-              return (
-                <TabButton
-                  key={route.key}
-                  name={name}
-                  focused={focused}
-                  width={itemW}
-                  onOpenShortcuts={onOpenShortcuts}
-                  onPress={() => {
-                    onCloseShortcuts?.();
-                    const ev = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-                    if (!focused && !ev.defaultPrevented) navigation.navigate(route.name);
-                    else if (focused) scrollRef.current?.scrollTo({ x: Math.max(0, index * itemW - (width - itemW) / 2), animated: true });
-                  }}
-                />
-              );
-            })}
-          </Animated.View>
-        </ScrollView>
-      </Animated.View>
-    </View>
+        );
+      })}
+    </Animated.View>
   );
 }
 
@@ -576,14 +548,14 @@ function TrackerShortcuts({
 
 export function RootTabs() {
   const insets = useSafeAreaInsets();
-  const barHeight = 70 + Math.max(insets.bottom, 4);
+  const barHeight = TAB_BAR_OPEN + Math.max(insets.bottom, 6);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const lastIndex = useRef<number | null>(null);
 
   const tabBar = useMemo(
     () => (props: any) => {
       return (
-        <ScrollableTabBar
+        <AppTabBar
           {...props}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onCloseShortcuts={() => setShortcutsOpen(false)}
@@ -607,7 +579,7 @@ export function RootTabs() {
         screenOptions={{
           headerShown: false,
           sceneStyle: { backgroundColor: 'transparent' },
-          animation: 'shift',
+          animation: 'none',
         }}
       >
         {ORDER.map((name) => (
