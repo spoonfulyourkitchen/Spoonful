@@ -14,6 +14,7 @@ import { AppButton, GlassCard, PageHeader, TextField } from '../components/ui';
 import { TrackerExtras as TrackerPanel } from '../components/TrackerExtras';
 import { useCachedList, addPendingOp, flushPendingOps, getConnNow } from '../lib/offline';
 import { addWeightLocal } from '../lib/tracker-local';
+import { saveNutritionProfileToAccount } from '../lib/account-sync';
 import { cancelTempEntry, isTempCancelled, newTempId, settleTempEntry } from '../lib/temp-entries';
 import { clearJournalOp, setJournalOp } from '../lib/optimistic-journal';
 import {
@@ -106,12 +107,14 @@ export function TrackerScreen({ route }: any) {
   }, [showProfile, profile.age, profile.height, profile.weight]);
 
   const updateProfile = (patch: Partial<NutritionProfile>) => {
-    setNutritionProfile(patch);
+    const updated = setNutritionProfile(patch);
     if (patch.weight !== undefined) {
       addWeightLocal(patch.weight);
       void addPendingOp('tracker.weight.add', { kg: patch.weight, at: Date.now() });
       if (getConnNow() !== 'offline') void flushPendingOps();
     }
+    // Goal, body data and weight also go to the server, so a reinstall restores them.
+    void saveNutritionProfileToAccount(updated);
   };
 
   const targets = computeTargets(profile);
@@ -543,13 +546,13 @@ export function TrackerScreen({ route }: any) {
             <Text style={{ fontSize: 11, color: colors.textSecondary, marginBottom: 10 }}>{t('s.trackFormula')}</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}>
-                <TextField label={t('s.trackAge')} value={ageT} onChangeText={(v) => { setAgeT(v); const n = parseNum(v); if (n !== undefined && n > 0 && n < 150) updateProfile({ age: n }); }} keyboardType="number-pad" />
+                <TextField label={t('s.trackAge')} value={ageT} onChangeText={setAgeT} onBlur={() => { const n = parseNum(ageT); if (n !== undefined && n > 0 && n < 150) updateProfile({ age: n }); }} keyboardType="number-pad" />
               </View>
               <View style={{ flex: 1 }}>
-                <TextField label={t('s.trackHeight')} value={heightT} onChangeText={(v) => { setHeightT(v); const n = parseNum(v); if (n !== undefined && n > 0 && n < 250) updateProfile({ height: n }); }} keyboardType="number-pad" />
+                <TextField label={t('s.trackHeight')} value={heightT} onChangeText={setHeightT} onBlur={() => { const n = parseNum(heightT); if (n !== undefined && n > 0 && n < 250) updateProfile({ height: n }); }} keyboardType="number-pad" />
               </View>
               <View style={{ flex: 1 }}>
-                <TextField label={t('s.trackWeightKg')} value={weightT} onChangeText={(v) => { setWeightT(v); const n = parseNum(v); if (n !== undefined && n > 0 && n < 300) updateProfile({ weight: n }); }} keyboardType="decimal-pad" />
+                <TextField label={t('s.trackWeightKg')} value={weightT} onChangeText={setWeightT} onBlur={() => { const n = parseNum(weightT); if (n !== undefined && n > 0 && n < 300) updateProfile({ weight: n }); }} keyboardType="decimal-pad" />
               </View>
             </View>
 

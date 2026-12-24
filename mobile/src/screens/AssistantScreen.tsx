@@ -30,7 +30,7 @@ import { CollectionModal } from '../components/CollectionModal';
 import { asRecipeFromDoc, formatCuisine } from '../lib/recipe';
 import { setAiRunning, setAiDone, setAiError } from '../lib/aiTask';
 import { notifyAiReady } from '../lib/notifications';
-import { useConnectivity, retryConnectivity, addPendingOp, getConnNow } from '../lib/offline';
+import { useConnectivity, retryConnectivity, addPendingOp, getConnNow, useCachedList } from '../lib/offline';
 import { useTranslation } from '../lib/i18n';
 import { tr2 } from '../lib/hardcoded-l10n';
 import { OfflineTv } from '../components/OfflineTv';
@@ -60,6 +60,20 @@ const DIET_TEXT: Record<string, [string, string]> = {
   'high-protein': ['Proteinreich', 'High protein'],
   'nut-free': ['Nussfrei', 'Nut-free'],
   keto: ['Keto', 'Keto'],
+  pescatarian: ['Pescetarisch', 'Pescatarian'],
+  halal: ['Halal', 'Halal'],
+  kosher: ['Kosher', 'Kosher'],
+  glutenFree: ['Glutenfrei', 'Gluten-free'],
+  lactoseFree: ['Laktosefrei', 'Lactose-free'],
+};
+const ALLERGEN_LABEL: Record<string, [string, string]> = {
+  nuts: ['Nüsse', 'nuts'], milk: ['Milch', 'milk'], gluten: ['Gluten', 'gluten'], eggs: ['Eier', 'eggs'],
+  soy: ['Soja', 'soy'], fish: ['Fisch', 'fish'], shellfish: ['Meeresfrüchte', 'shellfish'],
+};
+const EXP_LABEL: Record<string, [string, string]> = {
+  beginner: ['Anfänger', 'beginner'], '1-2 years': ['1–2 Jahre Erfahrung', '1–2 years of practice'],
+  '3-5 years': ['3–5 Jahre Erfahrung', '3–5 years of practice'], '5+ years': ['5+ Jahre Erfahrung', '5+ years of practice'],
+  professional: ['Profi', 'professional'],
 };
 const CUISINE_TEXT: Record<string, [string, string]> = {
   italian: ['Italienisch', 'Italian'],
@@ -88,7 +102,8 @@ export function AssistantScreen() {
   const generate = useAction(api.ai.generateRecipe);
   const profile = useQuery(api.users.currentUser) as any;
   const localPrefs = useLocalPrefs();
-  const collections = useQuery(api.collections.list) as any[] | undefined;
+  const collectionsLive = useQuery(api.collections.list) as any[] | undefined;
+  const { data: collections } = useCachedList<any>('collections', collectionsLive);
   const myRecipes = useQuery(api.recipes.list) as any[] | undefined;
   const savedRecipes = useQuery(api.savedRecipes.list) as any[] | undefined;
   const saveRecipe = useMutation(api.savedRecipes.save);
@@ -351,6 +366,31 @@ export function AssistantScreen() {
 
   const conn = useConnectivity();
   const { t, lang } = useTranslation();
+
+  // The exact data run() hands to the AI Chef, as a plain summary. The line
+  // under the describe box must say what personalisation really means.
+  const aiDiet = profile?.diet || localPrefs.diet || '';
+  const aiGoal = String(profile?.goal || localPrefs.goal || '');
+  const aiAllergies = (((profile?.allergies?.length ? profile.allergies : localPrefs.allergies) ?? []) as string[]).filter(Boolean);
+  const aiExperience = String(profile?.cookingExperience || localPrefs.experience || '');
+  const hasProfileInfo = !!(aiGoal || aiDiet || aiAllergies.length || aiExperience || favoriteCuisines.length || nutrition.targetWeight || profile?.onboardedAt);
+  const aiProfileParts: string[] = [];
+  if (aiGoal === 'lose') aiProfileParts.push(tr2('Abnehmen', 'losing weight', lang));
+  else if (aiGoal === 'gain') aiProfileParts.push(tr2('Zunehmen', 'gaining weight', lang));
+  else if (aiGoal === 'keep' || aiGoal === 'maintain') aiProfileParts.push(tr2('Gewicht halten', 'maintaining weight', lang));
+  if (aiDiet) {
+    const d = DIET_TEXT[aiDiet];
+    aiProfileParts.push(d ? tr2(d[0], d[1].toLowerCase(), lang) : aiDiet);
+  }
+  if (hasProfileInfo) aiProfileParts.push(`${targets.budget} kcal/${tr2('Tag', 'day', lang)}`);
+  if (nutrition.targetWeight) aiProfileParts.push(`${tr2('Ziel', 'goal', lang)} ${nutrition.targetWeight} kg`);
+  if (aiAllergies.length) {
+    aiProfileParts.push(tr2('ohne', 'no', lang) + ' ' + aiAllergies.map((a) => { const l = ALLERGEN_LABEL[a]; return l ? tr2(l[0], l[1], lang) : a; }).join(', '));
+  }
+  if (aiExperience && EXP_LABEL[aiExperience]) aiProfileParts.push(tr2(EXP_LABEL[aiExperience][0], EXP_LABEL[aiExperience][1], lang));
+  if (favoriteCuisines.length) {
+    aiProfileParts.push(favoriteCuisines.slice(0, 2).map((c) => { const row = CUISINE_TEXT[c.toLowerCase()]; return row ? tr2(row[0], row[1].toLowerCase(), lang) : c; }).join(', '));
+  }
   if (conn === 'offline') {
     return (
       <OfflineTv
@@ -715,7 +755,17 @@ export function AssistantScreen() {
                     />
                   </View>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 }}>
-                    <Text style={{ fontSize: 11.5, color: colors.textSecondary, flex: 1 }}>{tr2('Mit KI personalisiert für dein Profil', 'Personalised by AI for your profile', lang)}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 5, flex: 1, paddingRight: 8 }}>
+                      <Sparkles size={12} color={colors.accentInk} strokeWidth={2.4} style={{ marginTop: 2 }} />
+                      <Text numberOfLines={2} style={{ fontSize: 11.5, lineHeight: 16, color: colors.textSecondary, flex: 1 }}>
+                        {hasProfileInfo && aiProfileParts.length ? (
+                          <>
+                            <Text style={{ fontWeight: '800', color: colors.textPrimary }}>{tr2('KI nutzt dein Profil', 'AI uses your profile', lang)}: </Text>
+                            {aiProfileParts.join(' · ')}
+                          </>
+                        ) : tr2('Noch kein Profil gespeichert – die KI kocht neutral. Ergänze dein Profil für persönliche Rezepte.', 'No profile saved yet – the AI cooks neutrally. Complete your profile for personal recipes.', lang)}
+                      </Text>
+                    </View>
                     <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.textSecondary, fontVariant: ['tabular-nums'] }}>{freeText.length}</Text>
                   </View>
                 </View>

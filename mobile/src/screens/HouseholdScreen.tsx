@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -52,6 +52,7 @@ import { showAdminLoginAlert } from '../lib/notifications';
 import { recipeLines } from '../lib/recipe';
 import { enqueueSerial } from '../lib/serial-queue';
 import { newTempId } from '../lib/temp-entries';
+import { cacheRead, cacheWrite, pendingOpsCount, subscribePendingOps } from '../lib/offline';
 import {
   applyJournalToRows,
   clearJournalOp,
@@ -104,7 +105,16 @@ export function HouseholdScreen() {
   const insets = useSafeAreaInsets();
   const { t, tn, lang } = useTranslation();
 
-  const household = useQuery(api.household.mine) as any;
+  const householdLive = useQuery(api.household.mine) as any;
+  // Last known household from this phone: the household opens instantly and
+  // stays usable offline instead of showing the setup page.
+  const [householdCached, setHouseholdCached] = useState<any>(() => cacheRead('hh:mine'));
+  useEffect(() => {
+    if (householdLive === undefined) return;
+    setHouseholdCached(householdLive);
+    void cacheWrite('hh:mine', householdLive);
+  }, [householdLive]);
+  const household = householdLive ?? householdCached;
   const cooking = useQuery(api.householdCooking.state) as any[] | undefined;
   const shoppingRows = useQuery(api.shoppingList.list) as any[] | undefined;
   const myProfile = useQuery(api.users.currentUser) as any;
@@ -315,6 +325,14 @@ export function HouseholdScreen() {
     if (!hasHousehold) return;
     void refresh();
   }, [hasHousehold, household?.name, refresh]);
+
+  // Once queued offline changes reached the server, load the final state.
+  const queueCount = useSyncExternalStore(subscribePendingOps, pendingOpsCount, pendingOpsCount);
+  const lastQueueCount = useRef(queueCount);
+  useEffect(() => {
+    if (lastQueueCount.current > queueCount) void refresh();
+    lastQueueCount.current = queueCount;
+  }, [queueCount, refresh]);
 
   // After the journal replayed unfinished household actions (e.g. after a
   // reload), load the final server state.

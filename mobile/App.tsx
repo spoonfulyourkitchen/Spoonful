@@ -176,7 +176,10 @@ function RootNavigator() {
 
   useEffect(() => {
     let alive = true;
-    void hydrateOfflineCaches(['mine', 'saved', 'tracker', 'shopping']);
+    void hydrateOfflineCaches([
+      'mine', 'saved', 'tracker', 'shopping', 'collections',
+      'hh:mine', 'hh:tasks', 'hh:plan', 'hh:notes', 'hh:expenses', 'hh:pantry', 'hh:members', 'hh:events', 'hh:lists', 'hh:shared',
+    ]);
     void hydrateShoppingLocal();
     void hydrateTrackerLocal();
     void hydrateCrashLog();

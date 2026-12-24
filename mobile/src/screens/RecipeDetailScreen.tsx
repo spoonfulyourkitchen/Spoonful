@@ -34,7 +34,7 @@ import { ReportPhotoButton } from '../components/ReportPhotoButton';
 import { CollectionModal } from '../components/CollectionModal';
 import { useTranslation } from '../lib/i18n';
 import { tr2 } from '../lib/hardcoded-l10n';
-import { addPendingOp, applyCachedList, getConnNow } from '../lib/offline';
+import { addPendingOp, applyCachedList, getConnNow, useCachedList } from '../lib/offline';
 import { cancelTempEntry, newTempId, settleTempEntry } from '../lib/temp-entries';
 import { applyJournalToRows, clearJournalOp, setJournalOp } from '../lib/optimistic-journal';
 import { LibraryRecipe, difficultyLabel, formatCuisine, formatDiet, recipeLines, totalMinutes } from '../lib/recipe';
@@ -66,7 +66,8 @@ export function RecipeDetailScreen({ route, navigation }: any) {
 
   const savedListRaw = useQuery(api.savedRecipes.list);
   const savedList = applyJournalToRows('saved', savedListRaw as any[] | undefined) as any[] | undefined;
-  const collections = useQuery(api.collections.list) as any[] | undefined;
+  const collectionsLive = useQuery(api.collections.list) as any[] | undefined;
+  const { data: collections } = useCachedList<any>('collections', collectionsLive);
   const shoppingRows = useQuery(api.shoppingList.list) as any[] | undefined;
   const myShares = useQuery((api.sharing as any).myShares) as any[] | undefined;
   const saveRecipe = useMutation(api.savedRecipes.save);

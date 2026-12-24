@@ -29,10 +29,12 @@ export function getConn(): ConnState {
 }
 
 const PROBE_TIMEOUT_MS = 4500;
-const PROBE_INTERVAL_ONLINE_MS = 20000;
+// Fewer background requests: while online the app's own queries keep the
+// connection busy, so a slow heartbeat is enough. Offline retries faster.
+const PROBE_INTERVAL_ONLINE_MS = 45000;
 const PROBE_INTERVAL_OFFLINE_MS = 6000;
 
-const PROBE_INTERVAL_BACKGROUND_MS = 30000;
+const PROBE_INTERVAL_BACKGROUND_MS = 60000;
 
 let appActive = true;
 let appStateWatched = false;
@@ -46,9 +48,19 @@ function watchAppState() {
       const nowActive = state === 'active';
       const wasActive = appActive;
       appActive = nowActive;
-      if (nowActive && !wasActive) void probeNow();
+      if (nowActive && !wasActive) {
+        void probeNow().then(() => { if (conn === 'online') void flushPendingOps(); });
+      }
     });
   } catch {}
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    // Web: the browser already knows the network state. React to it at once
+    // instead of polling, and sync queued changes as soon as it returns.
+    window.addEventListener('offline', () => setConn('offline'));
+    window.addEventListener('online', () => {
+      void probeNow().then(() => { if (conn === 'online') void flushPendingOps(); });
+    });
+  }
 }
 
 async function probeNow(): Promise<boolean> {
@@ -171,7 +183,24 @@ async function persistPendingOps() {
 }
 
 export async function addPendingOp(kind: string, payload: any) {
-  const p: any = payload ?? {};
+  let p: any = payload ?? {};
+
+  // Profile edits arrive in bursts (sliders, sheets, goal changes): one queued
+  // profile.save with the newest values replaces earlier ones.
+  if (kind === 'profile.save') {
+    const clean: Record<string, any> = {};
+    for (const [k, v] of Object.entries(p)) if (v !== undefined) clean[k] = v;
+    const existing = pendingOps.find((op) => op.kind === 'profile.save');
+    if (existing) {
+      existing.payload = { ...existing.payload, ...clean };
+      existing.at = Date.now();
+      emitPending();
+      await persistPendingOps();
+      if (conn !== 'offline') setTimeout(() => { void flushPendingOps(); }, 1200);
+      return;
+    }
+    p = clean;
+  }
 
   if (kind === 'shopping.toggle' && typeof p.id === 'string') {
     const already = pendingOps.some((op) => op.kind === 'shopping.toggle' && op.payload?.id === p.id);
@@ -234,6 +263,7 @@ async function runPendingOp(op: PendingOp) {
     case 'tracker.log':
       await convexClient.mutation(api.calorieEntries.logManual as any, {
         title: p.title, calories: p.calories ?? undefined, protein: p.protein ?? undefined,
+        carbs: p.carbs ?? undefined, fat: p.fat ?? undefined, eatenAt: p.eatenAt ?? undefined,
       });
       return;
     case 'tracker.remove':
@@ -302,7 +332,7 @@ async function runPendingOp(op: PendingOp) {
       await convexClient.mutation(api.sharing.deleteComment as any, { id: p.id });
       return;
     case 'shopping.add':
-      await convexClient.mutation(api.shoppingList.add as any, { name: p.name });
+      await convexClient.mutation(api.shoppingList.add as any, { name: p.name, recipeTitle: p.recipeTitle ?? null });
       return;
     case 'shopping.toggle':
       await convexClient.mutation(api.shoppingList.toggle as any, { id: p.id });
@@ -344,6 +374,10 @@ async function runPendingOp(op: PendingOp) {
       return;
     }
     default:
+      if (op.kind.startsWith('hh.')) {
+        const hh = await import('./household');
+        await hh.replayHouseholdOp(op.kind, p);
+      }
       return;
   }
 }

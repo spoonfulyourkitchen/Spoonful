@@ -35,6 +35,7 @@ import {
   pendingOpsCount,
   pendingSettleDelay,
   subscribePendingOps,
+  useCachedList,
 } from '../lib/offline';
 
 const INPUT_DRAFT = 'shopping-input';
@@ -45,7 +46,8 @@ type Item = LocalShoppingItem & { shared?: boolean };
 export function ShoppingScreen() {
   const insets = useSafeAreaInsets();
   const { t, tn, lang } = useTranslation();
-  const rows = useQuery(api.shoppingList.list) as any[] | undefined;
+  const rowsLive = useQuery(api.shoppingList.list) as any[] | undefined;
+  const { data: rows } = useCachedList<any>('shopping', rowsLive);
   const addItem = useMutation(api.shoppingList.add);
   const addMany = useMutation(api.shoppingList.addMany);
   const toggleItem = useMutation(api.shoppingList.toggle);
@@ -224,8 +226,13 @@ export function ShoppingScreen() {
     const tempId = newTempId('tmp');
     const checked = !!opts?.checked;
     const temp: Item = { id: tempId, name: value, checked, recipeTitle, at: opts?.at ?? Date.now() };
-    pendingAdds.current.set(tempId, { cancelled: false, checked });
     applyItems((all) => [...all, temp]);
+    if (getConnNow() === 'offline') {
+      // Stays on the list and on the phone; the queue saves it when online.
+      void addPendingOp('shopping.add', { name: value, recipeTitle: recipeTitle ?? null });
+      return;
+    }
+    pendingAdds.current.set(tempId, { cancelled: false, checked });
     void addItem({ name: value, recipeTitle })
       .then((created: any) => {
         const entry = pendingAdds.current.get(tempId);
@@ -240,10 +247,11 @@ export function ShoppingScreen() {
         applyItems((all) => all.map((i) => (i.id === tempId ? { ...i, id: newId } : i)));
         if (entry.checked) toggleRealItem(newId, true);
       })
-      .catch((e) => {
+      .catch(() => {
+        // Connection dropped or server busy: keep the item and queue it instead
+        // of throwing the user's entry away.
         pendingAdds.current.delete(tempId);
-        applyItems((all) => all.filter((i) => i.id !== tempId));
-        showNotice({ title: e instanceof Error ? e.message : t('s.hhError'), tone: 'error' });
+        void addPendingOp('shopping.add', { name: value, recipeTitle: recipeTitle ?? null });
       });
   };
 

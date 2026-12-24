@@ -17,9 +17,10 @@ import { Check, X } from 'lucide-react-native';
 
 import { colors, fonts } from '../theme';
 import { useTranslation } from '../lib/i18n';
-import { tr2, localeFor } from '../lib/hardcoded-l10n';
-import { useMutation, useQuery } from '../lib/convex-auth';
+import { tr2 } from '../lib/hardcoded-l10n';
+import { useQuery } from '../lib/convex-auth';
 import { api } from '../lib/api';
+import { addPendingOp, flushPendingOps, getConnNow } from '../lib/offline';
 import { AppButton, Chip } from './ui';
 import { DEFAULT_INTRO_ANSWERS, saveIntroAnswers, type IntroAnswers } from '../lib/intro-answers';
 import { saveLocalPrefs } from '../lib/local-prefs';
@@ -43,7 +44,6 @@ const PEOPLE = [1, 2, 3, 4, 5, 6];
 export function ProfileEditor({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { t, lang } = useTranslation();
   const profile = useQuery(api.users.currentUser) as any;
-  const saveProfile = useMutation(api.users.saveProfile);
 
   const [name, setName] = useState('');
   const [water, setWater] = useState('');
@@ -117,7 +117,8 @@ export function ProfileEditor({ visible, onClose }: { visible: boolean; onClose:
         completedAt,
       };
       const waterGoalMl = Number(water) > 0 ? Math.round(Number(water)) : undefined;
-      await saveProfile({
+      // Offline-safe write: saved on the phone first, then sent to the server.
+      await addPendingOp('profile.save', {
         name: name.trim(),
         goal,
         diet,
@@ -128,6 +129,7 @@ export function ProfileEditor({ visible, onClose }: { visible: boolean; onClose:
         onboarding: answers,
         prefs: { ...(profile?.prefs ?? {}), startedAt: Number(profile?.prefs?.startedAt) || completedAt },
       });
+      if (getConnNow() !== 'offline') void flushPendingOps();
       await saveLocalPrefs({
         name: name.trim(),
         goal,

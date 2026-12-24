@@ -10,7 +10,8 @@ import {
 } from './intro-answers';
 import { readLocalPrefs, saveLocalPrefs, type LocalPrefs } from './local-prefs';
 import { markLocalOnboarded } from './onboarding';
-import { goalTagFromOnboarding, setNutritionProfile } from './nutrition-profile';
+import { goalTagFromOnboarding, setNutritionProfile, type NutritionProfile } from './nutrition-profile';
+import { addPendingOp, flushPendingOps, getConnNow } from './offline';
 
 function onboardingFromUser(user: any): IntroAnswers | null {
   const raw = user?.onboarding;
@@ -50,10 +51,6 @@ function applyAnswersLocally(answers: IntroAnswers): void {
   markLocalOnboarded();
 }
 
-/**
- * Restores onboarding answers and preferences that live on the account.
- * Called after sign-in, so a reinstall or a new phone picks them up again.
- */
 export async function hydrateAccountFromServer(user: any): Promise<boolean> {
   if (!user) return false;
 
@@ -61,7 +58,6 @@ export async function hydrateAccountFromServer(user: any): Promise<boolean> {
   const remotePrefs = user.prefs && typeof user.prefs === 'object' ? user.prefs : null;
   const restored: LocalPrefs = {};
   if (!localPrefs.startedAt && remotePrefs?.startedAt) restored.startedAt = Number(remotePrefs.startedAt);
-  // Accounts from before 3.7.3 only have these columns on the server.
   if (!localPrefs.name && user.name) restored.name = String(user.name);
   if (!localPrefs.goal && user.goal) restored.goal = String(user.goal);
   if (!localPrefs.diet && user.diet) restored.diet = String(user.diet);
@@ -73,7 +69,6 @@ export async function hydrateAccountFromServer(user: any): Promise<boolean> {
 
   const remote = onboardingFromUser(user);
   if (!remote) {
-    // Existing account created before 3.7.3: send what is still on this phone up once.
     const local = await readIntroAnswers();
     if (local?.completedAt) {
       await saveOnboardingToAccount(local).catch(() => {});
@@ -88,7 +83,6 @@ export async function hydrateAccountFromServer(user: any): Promise<boolean> {
     return true;
   }
 
-  // Fill in details that only exist on the account (e.g. after a partial restore).
   await saveIntroAnswers({ ...remote, ...local }).catch(() => {});
   return false;
 }
@@ -113,6 +107,31 @@ export async function saveOnboardingToAccount(
     onboarding,
     prefs: prefs ?? { startedAt: completedAt },
   });
+}
+
+/** Keeps the nutrition profile (goal, weight, body data) on the account too. */
+export async function saveNutritionProfileToAccount(profile: NutritionProfile): Promise<void> {
+  try {
+    const goal = profile.goal === 'cut' ? 'lose' : profile.goal === 'bulk' ? 'gain' : 'keep';
+    const local = await readIntroAnswers();
+    const completedAt = Number(local?.completedAt) || Date.now();
+    const onboarding: IntroAnswers = {
+      ...DEFAULT_INTRO_ANSWERS,
+      ...(local ?? {}),
+      goal,
+      sex: profile.sex,
+      age: profile.age,
+      height: profile.height,
+      weight: profile.weight,
+      targetWeight: profile.targetWeight || 0,
+      activity: profile.activity,
+      completedAt,
+    };
+    await saveIntroAnswers(onboarding).catch(() => {});
+    await saveLocalPrefs({ goal }).catch(() => {});
+    await addPendingOp('profile.save', { goal, onboardedAt: completedAt, onboarding });
+    if (getConnNow() !== 'offline') void flushPendingOps();
+  } catch {}
 }
 
 export async function importAccountData(data: any): Promise<Record<string, number>> {

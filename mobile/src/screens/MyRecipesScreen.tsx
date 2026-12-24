@@ -30,7 +30,8 @@ export function MyRecipesScreen() {
   const { data: mine, apply: applyMine } = useCachedList('mine', mineLive);
   const savedLive = useQuery(api.savedRecipes.list);
   const { data: saved, apply: applySaved } = useCachedList('saved', savedLive);
-  const collections = useQuery(api.collections.list);
+  const collectionsLive = useQuery(api.collections.list);
+  const { data: collections } = useCachedList<any>('collections', collectionsLive as any);
   const removeRecipe = useMutation(api.recipes.remove);
   const removeSaved = useMutation(api.savedRecipes.remove);
   const { t, lang } = useTranslation();

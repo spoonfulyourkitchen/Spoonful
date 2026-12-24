@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Animated, Easing, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { Camera, Droplets, Minus, Scale, ScanLine, Search, TrendingDown, TrendingUp } from 'lucide-react-native';
 import { markReviewAction } from '../lib/review';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMutation, useQuery } from '../lib/convex-auth';
 import { api } from '../lib/api';
 import { colors } from '../theme';
@@ -19,6 +18,8 @@ import { tutorialAction, useTutorialTarget } from '../lib/tutorial';
 import { BARCODE_L10N, TRACKER_L10N, pick } from '../lib/l10n';
 import { addPendingOp, getConnNow } from '../lib/offline';
 import { useLocalPrefs } from '../lib/local-prefs';
+import { computeTargets, setNutritionProfile, useNutritionProfile } from '../lib/nutrition-profile';
+import { saveNutritionProfileToAccount } from '../lib/account-sync';
 import { isTempCancelled, settleTempEntry } from '../lib/temp-entries';
 import {
   addWaterLocal,
@@ -34,8 +35,6 @@ import {
   weightMarkSynced,
   weightsServerList,
 } from '../lib/tracker-local';
-
-const PROFILE_KEY = 'spoonful:nutrition-profile';
 
 export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any) => string | void; mode?: 'food' | 'water' | 'weight' } = {}) {
   const localPrefs = useLocalPrefs();
@@ -83,8 +82,11 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({ food: false, water: false, weight: false });
   const toggleSection = (key: string) => setOpenSections((s) => ({ ...s, [key]: !s[key] }));
 
-  const [bodyWeight, setBodyWeight] = useState(75);
-  const [goal, setGoal] = useState<'lose' | 'maintain' | 'gain'>('maintain');
+  // One source of truth for goal and weight: the nutrition profile that also
+  // drives the tracker targets. Tapping a suggestion changes exactly this.
+  const nutrition = useNutritionProfile();
+  const bodyWeight = nutrition.weight;
+  const goal: 'lose' | 'keep' | 'gain' = nutrition.goal === 'cut' ? 'lose' : nutrition.goal === 'bulk' ? 'gain' : 'keep';
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<FoodHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -99,21 +101,6 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
   
   const barcodeTarget = useTutorialTarget('tut-barcode');
 
-  useEffect(() => {
-    let alive = true;
-    AsyncStorage.getItem(PROFILE_KEY)
-      .then((raw) => {
-        if (!alive || !raw) return;
-        const p = JSON.parse(raw);
-        if (p && typeof p.weight === 'number') setBodyWeight(p.weight);
-        if (p && (p.goal === 'lose' || p.goal === 'maintain' || p.goal === 'gain')) setGoal(p.goal);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const savedWaterGoal = Number(localPrefs.waterGoalMl ?? 0);
   const waterGoalMl = savedWaterGoal > 0 ? Math.round(savedWaterGoal) : Math.round((bodyWeight * 35) / 100) * 100;
   const totalMl = waterLocal.totalMl;
@@ -127,12 +114,22 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
   const waterPop = useRef(new Animated.Value(1)).current;
   const lastMl = useRef(totalMl);
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const id = mlAnim.addListener(({ value }) => setDisplayMl(Math.round(value)));
     return () => mlAnim.removeListener(id);
   }, [mlAnim]);
   useEffect(() => {
     const from = lastMl.current;
     lastMl.current = totalMl;
+    // Web: no per-frame JS tween or React re-render storm while drinking;
+    // the numbers and the fill jump straight to the new value.
+    if (Platform.OS === 'web') {
+      mlAnim.stopAnimation();
+      mlAnim.setValue(totalMl);
+      liquid.setValue(waterPct / 100);
+      setDisplayMl(totalMl);
+      return;
+    }
     mlAnim.stopAnimation();
     mlAnim.setValue(from);
     Animated.timing(mlAnim, { toValue: totalMl, duration: 420, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
@@ -203,19 +200,37 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
 
   // Weight bars grow one after another from the baseline.
   const barVals = useRef(Array.from({ length: 14 }, () => new Animated.Value(0))).current;
-  const suggestion = useMemo(() => {
+  const suggestion = useMemo<'lose' | 'keep' | 'gain' | null>(() => {
     if (!trend) return null;
     const perWeek = trend.delta / Math.max(1, trend.weeks);
-    if (goal === 'lose' && perWeek > -0.15) return 'lose';
-    if (goal === 'gain' && perWeek < 0.15) return 'gain';
-    if (goal === 'maintain' && Math.abs(perWeek) > 0.5) return perWeek > 0 ? 'lose' : 'gain';
-    if (goal === 'lose' && perWeek < -1.2) return 'maintain';
+    if (goal === 'lose') {
+      // Weight rises or drops far too fast for a cut: hold instead.
+      if (perWeek > 0.2 || perWeek < -1.2) return 'keep';
+      return null;
+    }
+    if (goal === 'gain') {
+      if (perWeek < -0.2 || perWeek > 1.0) return 'keep';
+      return null;
+    }
+    if (perWeek > 0.5) return 'lose';
+    if (perWeek < -0.5) return 'gain';
     return null;
   }, [trend, goal]);
+
+  const suggestedTag = suggestion === 'lose' ? 'cut' : suggestion === 'gain' ? 'bulk' : 'maintain';
+  const suggestedTargets = useMemo(
+    () => (suggestion && trend ? computeTargets({ ...nutrition, goal: suggestedTag, weight: trend.last }) : null),
+    [suggestion, trend, nutrition, suggestedTag],
+  );
 
   useEffect(() => {
     barVals.forEach((v) => v.stopAnimation());
     if (!trend) return;
+    // Web: show the bars without 14 staggered JS height animations.
+    if (Platform.OS === 'web') {
+      barVals.forEach((v) => v.setValue(1));
+      return;
+    }
     barVals.forEach((v) => v.setValue(0));
     Animated.stagger(
       26,
@@ -229,19 +244,22 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
 
   
   const applySuggestion = async () => {
-    if (!suggestion) return;
-    try {
-      const raw = await AsyncStorage.getItem(PROFILE_KEY);
-      const p = raw ? JSON.parse(raw) : {};
-      const next = { ...p, goal: suggestion, weight: trend?.last ?? p.weight ?? bodyWeight };
-      await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
-      setGoal(next.goal);
-      setBodyWeight(next.weight ?? bodyWeight);
-      setPopup({
-        title: pick(lang, TRACKER_L10N.goalAdjustedTitle),
-        body: `${pick(lang, TRACKER_L10N.goalHint)}: ${goalWord(next.goal)}`,
-      });
-    } catch {}
+    if (!suggestion || !trend) return;
+    const nextWeight = Math.round(trend.last * 10) / 10;
+    // Recalculate targets from the latest weight and the new goal. Every
+    // subscriber (tracker header, dashboard, AI Chef, water goal) updates.
+    const updated = setNutritionProfile({
+      goal: suggestion === 'lose' ? 'cut' : suggestion === 'gain' ? 'bulk' : 'maintain',
+      weight: nextWeight,
+    });
+    const nextTargets = computeTargets(updated);
+    // Same writer as every other profile edit: stores goal and weight on the
+    // phone and queues the server copy.
+    await saveNutritionProfileToAccount(updated);
+    setPopup({
+      title: pick(lang, TRACKER_L10N.goalAdjustedTitle),
+      body: `${goalWord(suggestion)} · ${nextTargets.budget} kcal ${tr2('pro Tag', 'per day', lang)} · ${nextTargets.protein} g ${tr2('Protein', 'protein', lang)} · ${nextTargets.carbs} g ${tr2('Kohlenhydrate', 'carbs', lang)} · ${nextTargets.fat} g ${tr2('Fett', 'fat', lang)}`,
+    });
   };
 
   
@@ -609,8 +627,8 @@ export function TrackerExtras({ onLocalLog, mode }: { onLocalLog?: (payload: any
                 onPress={() => void applySuggestion()}
                 style={({ pressed }) => [{ marginTop: 12, borderRadius: 13, paddingVertical: 12, alignItems: 'center', backgroundColor: colors.darkButton, opacity: pressed ? 0.85 : 1 }]}
               >
-                <Text style={{ color: colors.darkButtonText, fontWeight: '800', fontSize: 13 }}>
-                  {t('x.adjustGoal')} - {goalWord(suggestion)}
+                <Text style={{ color: colors.darkButtonText, fontWeight: '800', fontSize: 13, textAlign: 'center', paddingHorizontal: 12 }}>
+                  {t('x.adjustGoal')}: {goalWord(suggestion)}{suggestedTargets ? ` · ${suggestedTargets.budget} kcal` : ''}
                 </Text>
               </Pressable>
             ) : null}

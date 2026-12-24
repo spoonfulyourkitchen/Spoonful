@@ -61,6 +61,18 @@
       * {
         box-sizing: border-box;
       }
+      /* Touch: remove the double-tap zoom wait on controls so taps react at once. */
+      button,
+      a,
+      [role='button'],
+      [role='tab'],
+      [role='switch'],
+      [role='checkbox'] {
+        touch-action: manipulation;
+      }
+      img {
+        -webkit-user-drag: none;
+      }
       *:focus:not(:focus-visible) {
         outline: none;
       }
