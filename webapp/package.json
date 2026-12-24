@@ -1,7 +1,7 @@
 {
   "name": "spoonful-web",
   "private": true,
-  "version": "3.7.7",
+  "version": "3.7.8",
   "type": "module",
   "scripts": {
     "predev": "node scripts/sync-vendor.mjs",

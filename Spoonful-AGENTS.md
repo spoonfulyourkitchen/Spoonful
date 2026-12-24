@@ -1,7 +1,7 @@
 # Spoonful – Agent Rules (from Salem)
 
-These rules come from Salem's fix lists and voice notes for Spoonful 3.7.5 and later (3.7.6, 3.7.7).
-All work stays on `D:\Spoonful`. Do not delete files. The current app version is **3.7.7**; bump `mobile/src/config.ts`, `webapp/package.json`, `mobile/android/app/build.gradle` (versionCode) and this file together for every new build. `webapp` writes `{ build, version }` into `dist/version.json`.
+These rules come from Salem's fix lists and voice notes for Spoonful 3.7.5 and later (3.7.6, 3.7.7, 3.7.8).
+All work stays on `D:\Spoonful`. Do not delete files. The current app version is **3.7.8**; bump `mobile/src/config.ts`, `webapp/package.json`, `mobile/android/app/build.gradle` (versionCode) and this file together for every new build. `webapp` writes `{ build, version }` into `dist/version.json`.
 
 ## Design and motion rules
 
@@ -19,7 +19,7 @@ All work stays on `D:\Spoonful`. Do not delete files. The current app version is
 - Tab switches do not cross-fade screens (`animation: 'none'`); otherwise two screens show through each other.
 - Web app: hide all scrollbars (page edge and inner lists).
 - **App start:** with a cached session (`spoonful:session` in AsyncStorage/localStorage) the app opens right away on the last main tab (`spoonful:last-screen`, written by `webapp/src/web/glue.ts`), without waiting for the splash; Supabase confirms the login in the background. The splash only blocks on the very first load, a logged-out start or after sign-out. Signed-out/sign-in routes are never cached as last screen.
-- **Web pull guard:** `overscroll-behavior-y: none` on html/body and `contain` inside `#root`, plus `guardPullToRefresh()` in `webapp/src/web/glue.ts`. Touching a `[data-pull-head="1"]` area (the `ExpandableHero` root) at scrollTop 0 and dragging down calls `preventDefault`, so the browser pull-to-refresh never reloads the page while a head is pulled. This applies to every pull-down head (Library, My Kitchen, KI-Chef).
+- **Web pull guard:** `overscroll-behavior-y: none` on html/body only. Never put `overscroll-behavior-y: contain` on `#root *`: Chrome Android 144+ traps touch drags that start on `overflow: hidden` descendants and then the page won't scroll at all (live bug in 3.7.7, fixed in 3.7.8). `guardPullToRefresh()` in `webapp/src/web/glue.ts` keeps one non-passive `touchmove` listener on document (capture, registered at startup) and calls `preventDefault` only when the gesture started on `[data-pull-head="1"]`, drags down, and scrollTop is 0; all other touchmoves return at once and scroll natively. Keep the listener on document and registered before gestures: a listener on the head element alone gave non-cancelable touchmoves in Chromium, adding it during touchstart is not cancelable on iOS Safari. Applies to every pull-down head (Library, My Kitchen, KI-Chef).
 
 ## Recipe library
 

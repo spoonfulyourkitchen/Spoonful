@@ -50,12 +50,10 @@
         min-height: 0;
         overflow-x: clip;
       }
-      /* Pulling a head must never hand the gesture to the browser's
-         pull-to-refresh (Chrome Android reloads the page otherwise). */
-      #root,
-      #root * {
-        overscroll-behavior-y: contain;
-      }
+      /* Do NOT put overscroll-behavior-y on #root * here: Chrome Android
+         (144+) traps touch drags that start on descendants with
+         overflow:hidden and then nothing scrolls. html/body carry
+         overscroll-behavior none, and glue.ts guards head pulls per gesture. */
       #root > div {
         flex: 1;
         min-height: 0;
