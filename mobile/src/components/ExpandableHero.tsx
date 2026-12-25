@@ -285,7 +285,6 @@ export function ExpandableHero({
     }),
   ).current;
 
-  const maxLevel = Math.min(groups.length, countRef.current);
   const hintOpen = groups.length > 0 && targetLevel < groups.length;
 
   // Group geometry: each group grows from its own start offset while dragging.

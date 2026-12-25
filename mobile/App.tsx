@@ -113,7 +113,7 @@ class CrashBoundary extends Component<{ children: React.ReactNode }, { error: st
 
 function PublicStack() {
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false }}>
+    <Stack.Navigator screenOptions={{ headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: true, animationMatchesGesture: true }}>
       <Stack.Screen name="Landing" component={LandingScreen} />
       <Stack.Screen name="Auth" component={AuthScreen} />
       <Stack.Screen name="Legal" component={LegalScreen} />
@@ -139,7 +139,7 @@ function SignedInStack() {
 
   return (
     <AppShellProvider>
-      <Stack.Navigator screenOptions={{ headerShown: false }} initialRouteName="Main">
+      <Stack.Navigator screenOptions={{ headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: true, animationMatchesGesture: true }} initialRouteName="Main">
         <Stack.Screen name="Main" component={RootTabs} />
         <Stack.Screen name="Dashboard" component={DashboardScreen} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="Shopping" component={ShoppingScreen} options={{ animation: 'slide_from_right' }} />
@@ -147,7 +147,7 @@ function SignedInStack() {
         <Stack.Screen name="Settings" component={SettingsScreen} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="Admin" component={AdminScreen} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="Legal" component={LegalScreen} options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="RecipeDetail" component={RecipeDetailScreen} options={{ animation: 'none', contentStyle: { backgroundColor: 'transparent' } }} />
+        <Stack.Screen name="RecipeDetail" component={RecipeDetailScreen} options={{ animation: 'none', contentStyle: { backgroundColor: 'transparent' }, fullScreenGestureEnabled: false, gestureEnabled: false }} />
         <Stack.Screen name="RecipeForm" component={RecipeFormScreen} options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="Cooking" component={CookingScreen} options={{ animation: 'fade' }} />
       </Stack.Navigator>

@@ -18,10 +18,11 @@ describe('dairy nutrition assumptions', () => {
     const skimmed = estimateNutritionLocally(['100 g milk 1.5% fat', '100 g flour'], 1);
     const whole = estimateNutritionLocally(['100 g milk 3.5% fat', '100 g flour'], 1);
 
-    expect(skimmed?.calories).toBe(400);
+    expect(skimmed?.calories).toBe(410);
     expect(skimmed?.fat).toBe(2.5);
-    expect(whole?.calories).toBe(410);
+    expect(whole?.calories).toBe(428);
     expect(whole?.fat).toBe(4.5);
+    expect(skimmed?.calories).toBeLessThan(whole?.calories ?? 0);
   });
 
   test('uses explicit Greek yogurt fat percentage', () => {

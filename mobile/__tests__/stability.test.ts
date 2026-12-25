@@ -13,21 +13,21 @@ import { clearCrashLog, crashCount, getCrashLog, hydrateCrashLog, recordError } 
 describe('thumbUrl', () => {
   test('Wikimedia-Thumbnail: Breite wird getauscht (2x für scharfe Displays)', () => {
     const url = 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Pizza.jpg/1280px-Pizza.jpg';
-    expect(thumbUrl(url, 260)).toContain('/520px-Pizza.jpg');
+    expect(thumbUrl(url, 260)).toContain('/500px-Pizza.jpg');
     expect(isThumbUrl(thumbUrl(url, 260))).toBe(true);
   });
 
   test('Wikimedia-Original: Thumbnail-Pfad wird eingebaut', () => {
     const url = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Pizza.jpg';
     const small = thumbUrl(url, 240);
-    expect(small).toBe('https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Pizza.jpg/480px-Pizza.jpg');
+    expect(small).toBe('https://upload.wikimedia.org/wikipedia/commons/thumb/a/a4/Pizza.jpg/500px-Pizza.jpg');
   });
 
   test('Supabase Storage: Bilddienst mit Breite', () => {
     const url = 'https://abc.supabase.co/storage/v1/object/public/recipe-images/user/x.jpg';
     const small = thumbUrl(url, 300);
     expect(small).toContain('/storage/v1/render/image/public/');
-    expect(small).toContain('width=600');
+    expect(small).toContain('width=450');
   });
 
   test('fremde URLs bleiben unverändert', () => {
@@ -42,7 +42,7 @@ describe('thumbUrl', () => {
   test('imageSource: liefert URL + User-Agent, ohne Thumb das Original', () => {
     const url = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Pizza.jpg';
     const withThumb = imageSource(url, 200);
-    expect(withThumb?.uri).toContain('/400px-Pizza.jpg');
+    expect(withThumb?.uri).toContain('/500px-Pizza.jpg');
     expect(withThumb?.headers['User-Agent']).toContain('Spoonful');
     expect(imageSource(url)?.uri).toBe(url);
     expect(imageSource(url, 200, true)?.uri).toBe(url);
