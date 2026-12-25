@@ -1,17 +1,3 @@
-/**
- * Ingredient nutrition engine.
- *
- * Every value in FOODS is the USDA/FoodData Central average for 100 g of the
- * ingredient as it is normally sold (raw meat, dry pasta, canned beans, ...).
- * Cup, tablespoon and piece weights are USDA household measures, so "1 cup
- * flour" becomes 120 g and not 240 g.
- *
- * The engine parses the amount written in the ingredient line, converts it to
- * grams and sums the macros. Only ingredients that cannot be recognised at all
- * fall back to a category guess, and those lower the reported coverage, which is
- * what the AI step uses to decide how much it is allowed to correct.
- */
-
 export type Macros = { calories: number; protein: number; carbs: number; fat: number };
 
 export type AnalyzedIngredient = {
@@ -38,17 +24,13 @@ type Food = {
   p: number;
   c: number;
   f: number;
-  /** grams for one piece ("2 eggs", "1 onion") */
   piece?: number;
-  /** grams for one cup (US 240 ml for liquids) */
   cup?: number;
   tbsp?: number;
   tsp?: number;
   slice?: number;
   can?: number;
-  /** grams per millilitre, for liquids that are not water-like */
   density?: number;
-  /** values when the line says cooked/boiled */
   cooked?: [number, number, number, number];
 };
 
@@ -62,10 +44,7 @@ const F = (
   extra: Partial<Food> = {},
 ): Food => ({ name, keys, kcal, p, c, f, ...extra });
 
-// Order matters only for identical key lengths; longer keys always win, so
-// "peanut butter" beats "butter" and "chicken broth" beats "chicken".
 const FOODS: Food[] = [
-  // fats and oils
   F('butter', ['butter'], 717, 0.85, 0.06, 81.1, { tbsp: 14.2, cup: 227, piece: 14 }),
   F('peanut butter', ['peanut butter', 'erdnussbutter', 'erdnussmus'], 588, 25, 20, 50, { tbsp: 16 }),
   F('ghee', ['ghee', 'butterschmalz'], 876, 0.3, 0, 99.5, { tbsp: 13 }),
@@ -80,7 +59,6 @@ const FOODS: Food[] = [
   F('mayonnaise', ['mayonnaise', 'mayo', 'mayonnaise'], 680, 1, 0.6, 75, { tbsp: 13.8, cup: 220 }),
   F('pesto', ['pesto'], 440, 5, 6, 45, { tbsp: 16 }),
 
-  // dairy
   F('heavy cream', ['heavy cream', 'double cream', 'heavy whipping cream', 'schlagsahne', 'sahne'], 340, 2.8, 2.8, 36.1, {
     cup: 240,
     tbsp: 15,
@@ -117,7 +95,6 @@ const FOODS: Food[] = [
     slice: 28,
   }),
 
-  // eggs, meat, fish, protein
   F('egg white', ['egg white', 'eiweiß', 'eiweiss'], 52, 10.9, 0.7, 0.2, { piece: 33 }),
   F('egg', ['egg', 'eggs', 'eier', 'eigelb', 'egg yolk'], 143, 12.6, 0.7, 9.5, { piece: 50 }),
   F('chicken breast', ['chicken breast', 'chicken breasts', 'hähnchenbrust', 'hähnchenfilet', 'chicken fillet'], 165, 31, 0, 3.6, {
@@ -141,7 +118,6 @@ const FOODS: Food[] = [
   F('tofu', ['tofu', 'bohnenquark'], 144, 17, 3, 9, { piece: 120 }),
   F('tempeh', ['tempeh'], 192, 20, 8, 11),
 
-  // grains, pasta, bread
   F('pasta', ['pasta', 'spaghetti', 'penne', 'fettuccine', 'rigatoni', 'macaroni', 'linguine', 'cavatappi', 'pastina', 'tagliatelle', 'nudeln', 'noodle', 'noodles'], 371, 13, 75, 1.5, {
     cup: 100,
     cooked: [158, 5.8, 31, 0.9],
@@ -163,7 +139,6 @@ const FOODS: Food[] = [
   F('pita', ['pita'], 275, 9, 55, 1.2, { piece: 60 }),
   F('pizza dough', ['pizza dough', 'pizzateig'], 250, 8.5, 48, 2, { piece: 250 }),
 
-  // sweeteners, baking
   F('brown sugar', ['brown sugar', 'brauner zucker'], 380, 0, 98, 0, { cup: 220, tbsp: 13.8 }),
   F('sugar', ['sugar', 'zucker'], 387, 0, 100, 0, { cup: 200, tbsp: 12.5 }),
   F('honey', ['honey', 'honig'], 304, 0.3, 82, 0, { tbsp: 21, cup: 339 }),
@@ -177,7 +152,6 @@ const FOODS: Food[] = [
   F('baking soda', ['bicarbonate', 'baking soda', 'natron', 'bicarb'], 0, 0, 0, 0, { tsp: 5 }),
   F('yeast', ['yeast', 'hefe'], 105, 13, 12, 1.5, { tsp: 3 }),
 
-  // nuts, seeds, coconut
   F('almond', ['almond', 'mandel', 'mandeln'], 579, 21.2, 21.6, 49.9, { cup: 143 }),
   F('walnut', ['walnut', 'walnuss', 'walnüsse'], 654, 15.2, 13.7, 65.2, { cup: 117 }),
   F('cashew', ['cashew', 'cashews'], 553, 18.2, 30.2, 43.9, { cup: 137 }),
@@ -190,7 +164,6 @@ const FOODS: Food[] = [
   F('coconut cream', ['coconut cream', 'kokoscreme'], 330, 3.6, 6.7, 34.7, { cup: 240 }),
   F('coconut', ['desiccated coconut', 'shredded coconut', 'kokosraspeln', 'coconut flakes'], 660, 6.9, 24, 64.5, { cup: 80 }),
 
-  // vegetables
   F('potato', ['potato', 'potatoes', 'kartoffel', 'kartoffeln'], 77, 2, 17, 0.1, { piece: 170, cup: 150 }),
   F('sweet potato', ['sweet potato', 'süßkartoffel', 'suesskartoffel'], 86, 1.6, 20, 0.1, { piece: 200 }),
   F('onion', ['onion', 'onions', 'zwiebel', 'zwiebeln', 'red onion', 'rote zwiebel'], 40, 1.1, 9.3, 0.1, { piece: 110, cup: 160 }),
@@ -252,7 +225,6 @@ const FOODS: Food[] = [
   F('ginger', ['ginger', 'ingwer'], 80, 1.8, 18, 0.8, { tsp: 2 }),
   F('lemongrass', ['lemongrass', 'zitronengras'], 99, 1.8, 25, 0.5, { piece: 15 }),
 
-  // herbs and spices
   F('basil', ['basil', 'basilikum'], 23, 3.2, 2.6, 0.6, { cup: 24, tbsp: 2.5 }),
   F('parsley', ['parsley', 'petersilie'], 36, 3, 6.3, 0.8, { cup: 60, tbsp: 4 }),
   F('cilantro', ['cilantro', 'coriander leaves', 'koriander'], 23, 2.1, 3.7, 0.5, { cup: 16 }),
@@ -266,7 +238,6 @@ const FOODS: Food[] = [
   }),
   F('salt', ['salt', 'salz', 'pepper', 'pfeffer', 'sea salt', 'black pepper'], 0, 0, 0, 0, { tsp: 5 }),
 
-  // fruit
   F('lemon juice', ['lemon juice', 'lime juice', 'zitronensaft', 'limettensaft'], 22, 0.4, 6.9, 0.2, { tbsp: 15, cup: 244 }),
   F('lemon', ['lemon', 'lime', 'zitrone', 'limette', 'zest', 'schale'], 29, 1.1, 9.3, 0.3, { piece: 60 }),
   F('avocado', ['avocado', 'avocados'], 160, 2, 8.5, 14.7, { piece: 150, cup: 150 }),
@@ -283,7 +254,6 @@ const FOODS: Food[] = [
   F('ice cream', ['ice cream', 'eiscreme', 'vanilla ice'], 207, 3.5, 24, 11, { cup: 132 }),
   F('whipped cream', ['whipped cream', 'schlagobers'], 257, 2.8, 3.4, 26, { cup: 120 }),
 
-  // --- more dairy ---
   F('cottage cheese', ['cottage cheese', 'hüttenkäse', 'huettenkaese'], 98, 11.1, 3.4, 4.3, { cup: 226 }),
   F('brie', ['brie'], 334, 20.8, 0.5, 27.7, { slice: 30 }),
   F('camembert', ['camembert'], 300, 19.8, 0.5, 24.3, { piece: 250 }),
@@ -297,7 +267,6 @@ const FOODS: Food[] = [
   F('almond milk', ['almond milk', 'mandelmilch'], 17, 0.6, 0.6, 1.1, { cup: 240 }),
   F('coconut drink', ['coconut drink', 'kokosdrink'], 31, 0.2, 3.2, 2, { cup: 240 }),
 
-  // --- more meat, fish, protein ---
   F('pork mince', ['pork mince', 'minced pork', 'schweinehack'], 263, 18.9, 0, 20.8, { cup: 220 }),
   F('lamb mince', ['lamb mince', 'minced lamb', 'lammhack'], 282, 16.6, 0, 23.4, { cup: 220 }),
   F('chorizo', ['chorizo'], 455, 24.1, 1.9, 38.3, { slice: 15 }),
@@ -314,7 +283,6 @@ const FOODS: Food[] = [
   F('edamame', ['edamame'], 121, 11.9, 8.9, 5.2, { cup: 155 }),
   F('jackfruit', ['jackfruit', 'jackfrucht'], 95, 1.7, 23, 0.6, { can: 565 }),
 
-  // --- more grains and bakery ---
   F('puff pastry', ['puff pastry', 'blätterteig', 'blaetterteig'], 558, 7.4, 45, 38, { piece: 250 }),
   F('phyllo', ['phyllo', 'filo', 'yufka'], 317, 8.5, 56, 6, { piece: 20 }),
   F('shortcrust', ['shortcrust', 'mürbeteig', 'pie crust', 'tart shell'], 480, 5.7, 56, 25, { piece: 200 }),
@@ -333,7 +301,6 @@ const FOODS: Food[] = [
   F('granola', ['granola', 'knuspermüsli'], 471, 10, 64, 20, { cup: 110 }),
   F('muesli', ['muesli', 'müsli', 'cereal', 'cornflakes', 'getreideflocken'], 360, 9, 66, 6, { cup: 85 }),
 
-  // --- dips, sauces, condiments ---
   F('hummus', ['hummus', 'houmous'], 166, 7.9, 14.3, 9.6, { tbsp: 15 }),
   F('guacamole', ['guacamole'], 155, 2, 8.6, 13.5, { tbsp: 15 }),
   F('salsa', ['salsa'], 36, 1.5, 7, 0.2, { tbsp: 16 }),
@@ -350,7 +317,6 @@ const FOODS: Food[] = [
   F('gravy', ['gravy', 'soße', 'sauce mix'], 50, 1.5, 6, 2, { cup: 240 }),
   F('mayonnaise light', ['light mayonnaise', 'light mayo'], 240, 0.9, 9, 22, { tbsp: 15 }),
 
-  // --- vegetables, fruit, extras ---
   F('bok choy', ['bok choy', 'pak choi', 'paksoi'], 13, 1.5, 2.2, 0.2, { piece: 150 }),
   F('beetroot', ['beetroot', 'beet', 'rote bete'], 43, 1.6, 9.6, 0.2, { piece: 120 }),
   F('radish', ['radish', 'radieschen', 'rettich'], 16, 0.7, 3.4, 0.1, { piece: 12 }),
@@ -373,7 +339,6 @@ const FOODS: Food[] = [
   F('marshmallow', ['marshmallow'], 318, 1.8, 81, 0.2, { piece: 7 }),
   F('marzipan', ['marzipan'], 458, 6.8, 50, 27, { piece: 15 }),
 
-  // --- drinks and misc ---
   F('coffee', ['coffee', 'espresso', 'kaffee'], 2, 0.1, 0, 0, { cup: 240 }),
   F('tea', ['tea', 'tee'], 1, 0, 0.2, 0, { cup: 240 }),
   F('sparkling water', ['sparkling water', 'sprudelwasser', 'mineral water'], 0, 0, 0, 0, { cup: 240 }),
@@ -410,7 +375,6 @@ function containsWord(haystack: string, needle: string): boolean {
     if (at < 0) return false;
     const before = at === 0 ? undefined : haystack[at - 1];
     const rest = haystack.slice(at + needle.length);
-    // plurals: "pecans", "courgettes", "tomatoes", "potatoes"
     const plural = /^(?:s|es|n)\b/.test(rest) && !isLetter(rest.replace(/^(?:s|es|n)/, '')[0]);
     if (!isLetter(before) && (!isLetter(rest[0]) || plural)) return true;
     from = at + 1;
@@ -444,21 +408,17 @@ const UNICODE_FRACTIONS: Record<string, string> = {
   '⅞': ' 7/8',
 };
 
-/** "1½", "1 1/2", "3-4" and "1 to 2" all become a single usable number. */
 export function normalizeAmounts(line: string): string {
   let text = String(line ?? '');
   text = text.replace(/[½⅓⅔¼¾⅛⅜⅝⅞]/g, (f) => UNICODE_FRACTIONS[f] ?? ' ');
-  // "1 1/2" -> 1.5, "1/2" -> 0.5
   text = text.replace(/(\d+)\s+(\d+)\s*\/\s*(\d+)/g, (_m, whole: string, num: string, den: string) =>
     ` ${(Number(whole) + Number(num) / Number(den)).toFixed(3)} `,
   );
   text = text.replace(/(\d+)\s*\/\s*(\d+)/g, (_m, num: string, den: string) => ` ${(Number(num) / Number(den)).toFixed(3)} `);
-  // "2 x 400 g tins" -> "800 g"
   text = text.replace(
     /(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(kg|g|ml|l|cl|dl|oz|lb|lbs|gramm)\b/gi,
     (_m, count: string, size: string, unit: string) => ` ${(Number(count) * Number(size)).toFixed(1)} ${unit} `,
   );
-  // ranges "3-4", "3–4", "3 to 4", "3 or 4" -> middle value
   text = text.replace(
     /(\d+(?:\.\d+)?)\s*(?:-|–|—|to|bis|or|oder)\s*(\d+(?:\.\d+)?)(?!\s*(?:g|kg|ml|l|cl|dl)\b)/g,
     (_m, a: string, b: string) => ` ${((Number(a) + Number(b)) / 2).toFixed(3)} `,
@@ -497,7 +457,6 @@ const AMOUNT_RE = /(\d+(?:\.\d+)?)\s*(?:(fl oz|fluid ounce|[a-zäöüß]+)\b\.?)
 
 type ParsedAmount = { grams: number; confidence: number; unit: string };
 
-/** "4 chicken breasts (about 450 g)": the stated total beats four guessed pieces. */
 function explicitTotal(text: string): number | null {
   const bracketed = /\(\s*(?:about|approx\.?|around|ca\.?|rund)?\s*(\d+(?:\.\d+)?)\s*(kg|g|oz|lb|lbs)\s*\)/.exec(text);
   const approx = /\b(?:about|approx\.?|around|ca\.?|rund)\s+(\d+(?:\.\d+)?)\s*(kg|g|oz|lb|lbs)\b/.exec(text);
@@ -527,7 +486,6 @@ function amountGrams(line: string, food: Food | null): ParsedAmount | null {
 
   if (!/\d/.test(text)) {
     if (/\b(?:bunch|handful|bund|handvoll)\b/.test(text)) return { grams: 30, confidence: 0.6, unit: 'bunch' };
-    // "a few basil leaves", "parsley to serve": real, but only a trace
     if (food && food.kcal <= 400) return { grams: 3, confidence: 0.5, unit: 'trace' };
     return null;
   }
@@ -538,7 +496,6 @@ function amountGrams(line: string, food: Food | null): ParsedAmount | null {
   while ((match = AMOUNT_RE.exec(text))) {
     const value = Number(match[1]);
     if (!Number.isFinite(value) || value <= 0) continue;
-    // skip percentages ("35 % cream"), sizes ("23 cm tin") and times
     const after = text.slice(AMOUNT_RE.lastIndex);
     if (/^\s*(?:%|percent|prozent)/.test(after)) continue;
     if (/^\s*(?:cm\b|mm\b|inch\b|in\b|minutes?\b|mins?\b|hours?\b|sek\b)/.test(after)) continue;
@@ -578,15 +535,34 @@ function amountGrams(line: string, food: Food | null): ParsedAmount | null {
       }
     }
 
-    // No recognised unit: "2 eggs", "1 large onion", "4 ripe bananas".
-    // A trailing word that is not a unit is a description ("onion", "ripe"),
-    // so the count is what matters.
     if (value >= 30 && !word) return { grams: value, confidence: 0.7, unit: '' };
     if (food?.piece) return { grams: value * food.piece * scale, confidence: word ? 0.75 : 0.85, unit: word || 'piece' };
     if (value >= 30) return { grams: value, confidence: 0.7, unit: '' };
     return { grams: value * 100 * scale, confidence: word ? 0.4 : 0.5, unit: '' };
   }
   return null;
+}
+
+const EXPLICIT_FAT_RE = /(\d+(?:[.,]\d+)?)\s*(?:%|percent(?:age)?|prozent|pour cent|por ciento|per cento|procent|процент(?:ів|а|ов)?|відсот(?:ка|ків)?)/i;
+
+// "milk 1.5% fat" or "Greek yogurt 10%" must use the stated fat, not the
+// generic dairy row: keep protein and carbs, replace fat and recalculate kcal.
+function withExplicitDairyFat(food: Food | null, line: string): Food | null {
+  if (!food) return null;
+  const name = food.name.toLowerCase();
+  const dairy =
+    name === 'whole milk' ||
+    name === 'yogurt' ||
+    name === 'greek yogurt' ||
+    name === 'heavy cream' ||
+    name.includes('cheese');
+  if (!dairy) return food;
+  const match = EXPLICIT_FAT_RE.exec(line);
+  if (!match) return food;
+  const fat = Number(match[1].replace(',', '.'));
+  if (!Number.isFinite(fat) || fat < 0 || fat > 100) return food;
+  const calories = Math.max(0, Math.round(food.p * 4 + food.c * 4 + fat * 9));
+  return { ...food, kcal: calories, f: fat };
 }
 
 function macrosFor(food: Food | null, line: string, grams: number): [number, number, number, number] {
@@ -605,14 +581,6 @@ function macrosFor(food: Food | null, line: string, grams: number): [number, num
 
 const NEGLIGIBLE = /^(?:salt|pepper|water|ice|salz|pfeffer|wasser|eis)\b/i;
 
-/**
- * Analyses a whole ingredient list. `coverage` is the share of the recipes
- * weight that was matched to a known food with a confidently parsed amount.
- *
- * `known` carries real per-100 g values from the product catalogue (scanned or
- * searched products in the tracker), keyed by the exact ingredient line. Those
- * beat the generic table because they describe the actual product.
- */
 export function analyzeRecipeNutrition(
   ingredients: string[] | undefined,
   servings = 4,
@@ -627,15 +595,13 @@ export function analyzeRecipeNutrition(
   const unknown: string[] = [];
 
   for (const line of list) {
-    const food = lookup(line.toLowerCase());
+    const food = withExplicitDairyFat(lookup(line.toLowerCase()), line);
     let parsed = amountGrams(line, food);
-    // Deep-frying oil is not eaten: only about a tenth sticks to the food.
     if (parsed && food && /oil|öl|ghee|fett/.test(food.name) && parsed.grams >= 100) {
       const frying = /fry|frying|fritier|frittier|deep-fry|deep fry|zum ausbacken/i.test(line);
       if (frying) parsed = { ...parsed, grams: parsed.grams * 0.1, confidence: 0.6 };
     }
     if (!parsed) {
-      // "salt to taste", "freshly ground pepper": exists, but weighs nothing
       if (NEGLIGIBLE.test(line)) {
         items.push({ line, food: food?.name ?? null, grams: 0, macros: { calories: 0, protein: 0, carbs: 0, fat: 0 }, confidence: 1 });
         totalGrams += 1;
@@ -694,12 +660,6 @@ export function analyzeRecipeNutrition(
   };
 }
 
-/**
- * Atwater sanity check. A model can return macros that do not add up to the
- * calories it wrote (or the other way round); then the macros win, because
- * they are what the eaters track. Nothing is invented - only the energy value
- * is brought back in line with 4*protein + 4*carbs + 9*fat.
- */
 export function consistent(macros: Macros): Macros {
   const round1 = (v: number) => Math.round(v * 10) / 10;
   const protein = Math.max(0, macros.protein || 0);

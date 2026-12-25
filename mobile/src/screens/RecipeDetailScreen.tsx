@@ -19,11 +19,10 @@ import {
   ArrowLeft, ArrowUp, Heart, Clock3, Flame, Share2,
   ShoppingCart, Trash2, Pencil, Zap,
 } from 'lucide-react-native';
-import { easeOutSoft } from '../components/motion';
 import { useAction, useMutation, useQuery } from '../lib/convex-auth';
 import { api, SHARE_RETRY_WAIT_MS } from '../lib/api';
 import { readIntroAnswers } from '../lib/intro-answers';
-import { colors, difficultyColor, mutedOn, readableText, rgbaHelper, subscribeTheme } from '../theme';
+import { colors, difficultyColor, readableText, rgbaHelper, subscribeTheme } from '../theme';
 import { showNotice } from '../components/AppNotice';
 import { PressFillButton } from '../components/PressFillButton';
 import { navigate, goBack } from '../navigation/rootRef';
@@ -969,12 +968,10 @@ function buildDetailStyles() {
 let detailStyles = buildDetailStyles();
 let roundBtn = detailStyles.roundBtn;
 let actionGhost = detailStyles.actionGhost;
-let actionBtnSecondary = detailStyles.actionBtnSecondary;
 subscribeTheme(() => {
   detailStyles = buildDetailStyles();
   roundBtn = detailStyles.roundBtn;
   actionGhost = detailStyles.actionGhost;
-  actionBtnSecondary = detailStyles.actionBtnSecondary;
 });
 
 function MetaPill({ icon, text }: { icon: React.ReactNode; text: string }) {

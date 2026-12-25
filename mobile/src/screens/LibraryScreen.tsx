@@ -21,7 +21,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CakeSlice, CalendarDays, Check, ChefHat, ChevronDown, Clock3, Dumbbell, Filter, Flag, Flame, Globe2, Leaf, Moon, Search, Shuffle, Sprout, Sun, Sunrise, WheatOff, X } from 'lucide-react-native';
 import { useQuery } from '../lib/convex-auth';
 import { api, runOp } from '../lib/api';
-import { colors, fonts, mutedOn, nestedRadius, readableText, rgbaHelper } from '../theme';
+import { colors, fonts, mutedOn, readableText, rgbaHelper } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
 import { Chip, EmptyState, GlassCard, SearchField } from '../components/ui';

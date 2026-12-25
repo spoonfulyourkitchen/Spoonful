@@ -17,7 +17,7 @@ import {
 } from 'lucide-react-native';
 import Svg, { Circle } from 'react-native-svg';
 
-import { colors, fonts, nestedRadius, subscribeTheme } from '../theme';
+import { colors, fonts, nestedRadius } from '../theme';
 import { navigate } from './rootRef';
 import { openBarcode } from '../components/BarcodeHost';
 import { setPendingBarcode } from '../lib/scan-bus';

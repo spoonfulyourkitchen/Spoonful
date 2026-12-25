@@ -28,7 +28,6 @@ import {
 } from '../lib/nutrition-profile';
 import { useTranslation } from '../lib/i18n';
 import { tabScrollHandler, useScrollTopOnTabPress } from '../navigation/tab-scroll';
-import { easeOutSoft } from '../components/motion';
 
 function startOfDay(ts: number) {
   const d = new Date(ts);

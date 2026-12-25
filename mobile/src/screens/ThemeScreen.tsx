@@ -1,12 +1,11 @@
 import { useTranslation } from '../lib/i18n';
 import { themeText, themeUi } from '../lib/i18n-theme';
 import React, { useEffect, useRef } from 'react';
-import { Animated, Dimensions, Easing, Pressable, ScrollView, Text, View } from 'react-native';
+import { Animated, Dimensions, Pressable, ScrollView, Text, View } from 'react-native';
 import { Check, Moon, Sun } from 'lucide-react-native';
 import { getThemeId, themes } from '../theme';
 import { colors, fonts, nestedRadius } from '../theme';
 import { startThemeInk } from '../components/ThemeInk';
-import { easeOutSoft } from '../components/motion';
 import { Page } from '../navigation/Shell';
 import { GlassCard, PageHeader } from '../components/ui';
 import { useSyncExternalStore } from 'react';
