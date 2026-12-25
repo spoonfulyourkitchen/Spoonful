@@ -256,7 +256,11 @@ export function ExpandableHero({
       // blocks the native ScrollView/FlatList from taking the gesture - the
       // same rule webapp/src/web/glue.ts applies on the web. Horizontal child
       // gestures (meal chip swipe) may still take over.
-      onStartShouldSetPanResponder: () => true,
+      // Do not claim at touch-down: that would starve horizontal child
+      // gestures (meal chip swipe) of the move events they need to claim.
+      // Claim on vertical move instead; the head is deeper than the native
+      // ScrollView/FlatList, so a vertical drag on the head wins over scroll.
+      onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponderCapture: (_e, g) =>
         Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
       onMoveShouldSetPanResponder: (_e, g) =>
