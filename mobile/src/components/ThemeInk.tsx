@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Dimensions, Easing, Platform, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo } from 'react-native';
 import { applyTheme, getThemeId, themeById } from '../theme';
 
 /**
@@ -12,9 +12,7 @@ import { applyTheme, getThemeId, themeById } from '../theme';
  * edge, no blur, no perfect circle — so the colour change reads like real ink
  * running over the page.
  *
- * On native a solid circle in the new theme colour grows out of the tapped
- * card; the theme swaps underneath once the circle covers the screen. With
- * reduced motion the theme switches cleanly in one step.
+ * On native (or with reduced motion) the theme switches cleanly in one step.
  */
 
 const INK_MS = 1400;
@@ -128,8 +126,6 @@ export function ThemeInkHost() {
   const [req, setReq] = useState<InkRequest | null>(null);
   const [reduceMotion, setReduceMotion] = useState(readReducedMotionSync);
   const handledRef = useRef(0);
-  const [ink, setInk] = useState<InkRequest | null>(null);
-  const inkAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     listener = (next) => setReq(next);
@@ -173,14 +169,6 @@ export function ThemeInkHost() {
     if (!req || handledRef.current === req.key) return;
     const { targetId, x, y } = req;
     handledRef.current = req.key;
-
-    if (Platform.OS !== 'web') {
-      // Native: draw the ink circle first; the theme swaps when it covers the screen.
-      if (reduceMotion) applyTheme(targetId);
-      else setInk(req);
-      return;
-    }
-
     const doc = (globalThis as any).document;
     const root: HTMLElement | null = doc?.getElementById ? doc.getElementById('root') : null;
     const win: any = (globalThis as any).window;
@@ -303,70 +291,5 @@ export function ThemeInkHost() {
     };
   }, [req, reduceMotion]);
 
-  // Native ink: a solid circle in the new theme colour grows out of the tapped
-  // card; the theme swaps underneath once the circle covers the screen.
-  useEffect(() => {
-    if (!ink || Platform.OS === 'web') return;
-    inkAnim.setValue(0);
-    const run = Animated.timing(inkAnim, {
-      toValue: 1,
-      duration: 820,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
-    });
-    run.start(({ finished }) => {
-      if (!finished) return;
-      applyTheme(ink.targetId);
-      setInk(null);
-    });
-  }, [ink, inkAnim]);
-
-  if (ink && Platform.OS !== 'web') {
-    const win = Dimensions.get('window');
-    const vw = win.width || 1;
-    const vh = win.height || 1;
-    const cx = Math.max(0, Math.min(vw, ink.x));
-    const cy = Math.max(0, Math.min(vh, ink.y));
-    const r =
-      Math.max(
-        Math.hypot(cx, cy),
-        Math.hypot(vw - cx, cy),
-        Math.hypot(cx, vh - cy),
-        Math.hypot(vw - cx, vh - cy),
-      ) + 80;
-    return (
-      <View pointerEvents="none" style={inkStyles.host}>
-        <Animated.View
-          style={[
-            inkStyles.blob,
-            {
-              left: cx - r,
-              top: cy - r,
-              width: r * 2,
-              height: r * 2,
-              borderRadius: r,
-              backgroundColor: themeById(ink.targetId).bodyBg,
-              transform: [{ scale: inkAnim }],
-            },
-          ]}
-        />
-      </View>
-    );
-  }
-
   return null;
 }
-
-const inkStyles = StyleSheet.create({
-  host: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-    zIndex: 99999,
-    elevation: 30,
-    overflow: 'hidden',
-  },
-  blob: { position: 'absolute' },
-});

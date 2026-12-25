@@ -97,9 +97,7 @@ export function CroppedImage({
     () => source ?? imageSource(uri, thumbWidth, tryOriginal),
     [source, uri, thumbWidth, tryOriginal],
   );
-  // The tiny copy stays until the real image is decoded (also while the
-  // original loads after a thumbnail error), so the card is never empty.
-  const tiny = useMemo(() => (!source && thumbWidth ? tinyUrl(uri) : undefined), [source, thumbWidth, uri]);
+  const tiny = useMemo(() => (!source && thumbWidth && !tryOriginal ? tinyUrl(uri) : undefined), [source, thumbWidth, tryOriginal, uri]);
   const tinyShown = !!tiny && !loaded;
 
   const onLayout = (e: LayoutChangeEvent) => {
