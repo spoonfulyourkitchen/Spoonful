@@ -17,7 +17,6 @@ export type TranslatedRecipe = {
 type Dict = Record<string, string>;
 
 import { maps } from './recipe-translate-dict';
-import { IS_WEB } from './platform';
 
 let extrasMerged = false;
 

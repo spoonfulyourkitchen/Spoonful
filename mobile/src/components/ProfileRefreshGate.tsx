@@ -3,7 +3,7 @@ import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { Check, Sparkles, X } from 'lucide-react-native';
 import { colors, fonts } from '../theme';
 import { useTranslation } from '../lib/i18n';
-import { tr2, localeFor } from '../lib/hardcoded-l10n';
+import { tr2 } from '../lib/hardcoded-l10n';
 import { convexClient, useConvexAuth, useQuery } from '../lib/convex-auth';
 import { api } from '../lib/api';
 import { addPendingOp } from '../lib/offline';

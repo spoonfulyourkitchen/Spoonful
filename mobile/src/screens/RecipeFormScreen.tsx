@@ -17,7 +17,7 @@ import { copyCrop, editPhotoCrop } from '../lib/photo-crop';
 import { addPendingOp, applyCachedList } from '../lib/offline';
 import { isTempCancelled, newTempId, settleTempEntry } from '../lib/temp-entries';
 import { useTranslation } from '../lib/i18n';
-import { tr2, localeFor } from '../lib/hardcoded-l10n';
+import { tr2 } from '../lib/hardcoded-l10n';
 import { clearDraft, loadDraft, saveDraft } from '../lib/draft';
 
 type Difficulty = 'easy' | 'medium' | 'hard';
@@ -59,7 +59,6 @@ export function RecipeFormScreen({ route }: any) {
   const [ingredientsText, setIngredientsText] = useState((editing?.ingredients ?? []).join('\n'));
   const [stepsText, setStepsText] = useState((editing?.steps ?? []).join('\n'));
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftLoaded, setDraftLoaded] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -481,7 +480,7 @@ export function RecipeFormScreen({ route }: any) {
         </GlassCard>
 
         {error ? <Text style={{ color: colors.rose, fontSize: 14, marginTop: 8 }}>{error}</Text> : null}
-        <AppButton label={busy ? (tr2('Wird gespeichert…', 'Saving…', lang)) : editing ? t('recipe.saveChanges') : t('recipe.createRecipe')} variant="dark" style={{ marginTop: 14 }} busy={busy} onPress={save} />
+        <AppButton label={editing ? t('recipe.saveChanges') : t('recipe.createRecipe')} variant="dark" style={{ marginTop: 14 }} onPress={save} />
       </ScrollView>
     </KeyboardAvoidingView>
   );

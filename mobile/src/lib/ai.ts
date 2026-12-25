@@ -306,14 +306,6 @@ function appLanguageRule(): string {
   );
 }
 
-function languageRule(samples: Array<string | undefined>): string {
-  const detected = samples.map((s) => detectInputLanguage(s)).find(Boolean);
-  const base =
-    "IMPORTANT: Answer in the same language the user wrote in - never switch to the app's UI language.";
-  return detected
-    ? `${base} The user wrote in ${detected.name}, so write EVERY text field (title, description, ingredient names, steps, tips) in ${detected.name}.`
-    : `${base} Keep every text field in the language of the user's message.`;
-}
 
 export type AiRecipeArgs = {
   availableIngredients?: string;

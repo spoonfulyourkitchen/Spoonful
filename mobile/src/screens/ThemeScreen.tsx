@@ -111,20 +111,10 @@ function ThemeRow({
   };
 
   const handlePress = () => {
-    if (origin.current) {
-      startThemeInk(themeId, origin.current);
-      return;
-    }
     const win = Dimensions.get('window');
     const center = { x: win.width / 2, y: win.height / 2 };
-    const node = box.current;
-    if (node?.measureInWindow) {
-      node.measureInWindow((x: number, y: number, w: number, h: number) => {
-        startThemeInk(themeId, w > 0 && h > 0 ? { x: x + w / 2, y: y + h / 2 } : center);
-      });
-      return;
-    }
-    startThemeInk(themeId, center);
+    const pt = origin.current ?? center;
+    startThemeInk(themeId, pt);
   };
   useEffect(() => {
     Animated.spring(check, {
