@@ -248,10 +248,10 @@ export function ExpandableHero({
       // only: pulling down opens it, dragging up closes it, and an upward drag
       // on a closed head does nothing - it never scrolls the page.
       onMoveShouldSetPanResponderCapture: (_e, g) =>
-        Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
+        Math.abs(g.dy) >= 4 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.1,
       onMoveShouldSetPanResponder: (_e, g) =>
-        Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
-      onPanResponderTerminationRequest: () => false,
+        Math.abs(g.dy) >= 4 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.1,
+      onPanResponderTerminationRequest: () => true,
       onPanResponderGrant: () => {
         pull.stopAnimation((v) => {
           pullRef.current = v;

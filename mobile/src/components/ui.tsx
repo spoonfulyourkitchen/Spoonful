@@ -26,12 +26,12 @@ function radiusOf(r: Radius): number {
   return r === 'full' ? 999 : r;
 }
 
-export function GlassCard({ children, variant = 'glass', pad = 16, radius = 22, style, visible = true }: { children: React.ReactNode; variant?: 'glass' | 'glassDark' | 'solid'; pad?: number; radius?: Radius; style?: StyleProp<ViewStyle>; visible?: boolean }) {
+export function GlassCard({ children, variant = 'glass', pad = 16, radius = 22, style, visible = true, pointerEvents }: { children: React.ReactNode; variant?: 'glass' | 'glassDark' | 'solid'; pad?: number; radius?: Radius; style?: StyleProp<ViewStyle>; visible?: boolean; pointerEvents?: 'auto' | 'none' | 'box-none' | 'box-only' }) {
   if (!visible) return null;
   const bg = variant === 'glassDark' && !colors.dark ? '#1e293b' : colors.card;
   const border = colors.cardBorder;
   return (
-    <View style={[{ backgroundColor: bg, borderRadius: radiusOf(radius), borderWidth: 1, borderColor: border, borderTopColor: 'transparent', padding: pad, overflow: 'hidden' }, glassShadow(variant === 'solid' ? 'sm' : 'md'), style]}>
+    <View pointerEvents={pointerEvents} style={[{ backgroundColor: bg, borderRadius: radiusOf(radius), borderWidth: 1, borderColor: border, borderTopColor: 'transparent', padding: pad, overflow: 'hidden' }, glassShadow(variant === 'solid' ? 'sm' : 'md'), style]}>
       {children}
     </View>
   );

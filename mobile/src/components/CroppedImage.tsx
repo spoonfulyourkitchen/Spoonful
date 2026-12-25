@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Image, LayoutChangeEvent, Platform, StyleProp, View, ViewStyle } from 'react-native';
 
-import { imageSource, isThumbUrl } from '../lib/image-url';
+import { imageSource, isThumbUrl, tinyUrl } from '../lib/image-url';
 import { clampCrop, getCrop, isCropDefault, type PhotoCrop } from '../lib/photo-crop';
 
 /**
@@ -34,6 +34,7 @@ export function CroppedImage({
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [tryOriginal, setTryOriginal] = useState(false);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const fade = useRef(new Animated.Value(0)).current;
   const loadedRef = useRef(false);
 
@@ -74,6 +75,7 @@ export function CroppedImage({
     }
     if (!loadedRef.current) {
       loadedRef.current = true;
+      setLoaded(true);
       fade.setValue(0);
       Animated.timing(fade, {
         toValue: 1,
@@ -86,6 +88,7 @@ export function CroppedImage({
 
   useEffect(() => {
     loadedRef.current = false;
+    setLoaded(false);
     setTryOriginal(false);
     fade.setValue(0);
   }, [uri, thumbWidth, fade]);
@@ -94,6 +97,8 @@ export function CroppedImage({
     () => source ?? imageSource(uri, thumbWidth, tryOriginal),
     [source, uri, thumbWidth, tryOriginal],
   );
+  const tiny = useMemo(() => (!source && thumbWidth && !tryOriginal ? tinyUrl(uri) : undefined), [source, thumbWidth, tryOriginal, uri]);
+  const tinyShown = !!tiny && !loaded;
 
   const onLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
@@ -146,6 +151,14 @@ export function CroppedImage({
           />
         ) : (
           <>
+            {tinyShown ? (
+              <Image
+                source={{ uri: tiny as string }}
+                resizeMode="cover"
+                blurRadius={16}
+                style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', transform: [{ scale: 1.18 }] }}
+              />
+            ) : null}
             <Animated.Image
               source={pictureSource}
               resizeMode={resizeMode}
