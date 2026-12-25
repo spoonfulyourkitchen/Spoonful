@@ -159,6 +159,7 @@ export function ExpandableHero({
   const snapRef = useRef<(target: number, velocity?: number) => void>(() => {});
   const onDragChangeRef = useRef(onDragChange);
   onDragChangeRef.current = onDragChange;
+  useEffect(() => () => onDragChangeRef.current?.(false), []);
 
   useEffect(() => {
     const id = pull.addListener(({ value }) => {
@@ -248,20 +249,19 @@ export function ExpandableHero({
 
   const pan = useRef(
     PanResponder.create({
-      // Only claim a real vertical drag. Taps on chips stay taps and horizontal
-      // swipes stay with the chips. A finger on the head belongs to the head
-      // only: pulling down opens it, dragging up closes it, and an upward drag
-      // on a closed head does nothing - it never scrolls the page.
-      // Claim touches on the head at touch-down (chips and buttons still win
-      // because they are deeper and claim first). This blocks the native
-      // ScrollView/FlatList from taking the gesture while the finger is on the
-      // head, which is exactly what webapp/src/web/glue.ts does on the web.
+      // A finger on the head belongs to the head only: pulling down opens it,
+      // dragging up closes it, and an upward drag on a closed head does
+      // nothing - it never scrolls the page. Touches on the head are claimed
+      // at touch-down (chips and buttons are deeper and claim first), which
+      // blocks the native ScrollView/FlatList from taking the gesture - the
+      // same rule webapp/src/web/glue.ts applies on the web. Horizontal child
+      // gestures (meal chip swipe) may still take over.
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponderCapture: (_e, g) =>
         Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
       onMoveShouldSetPanResponder: (_e, g) =>
         Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
-      onPanResponderTerminationRequest: () => false,
+      onPanResponderTerminationRequest: (_e, g) => Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
       onPanResponderGrant: () => {
         onDragChangeRef.current?.(true);
         pull.stopAnimation((v) => {
@@ -392,31 +392,35 @@ export function ExpandableHero({
       <View style={{ marginTop: 14 }}>
         {children}
 
+        {/* Hidden, non-clipped twin: measures each group's natural height.
+            Android collapses views without visual props (collapsable=false
+            keeps it in the tree) and a clipped height:0 parent never reports
+            its content height. */}
         <View
           collapsable={false}
           pointerEvents="none"
-            accessible={false}
-            importantForAccessibility="no-hide-descendants"
-            style={{ position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 }}
-          >
-            {groups.map((g, i) => (
-              <View
-                key={`measure-${g.key}`}
-                collapsable={false}
-                onLayout={(e) => {
-                  const nh = Math.round(e.nativeEvent.layout.height);
-                  if (nh > 0 && Math.abs((heightsRef.current[i] ?? 0) - nh) > 0.5) {
-                    heightsRef.current = [...heightsRef.current];
-                    heightsRef.current[i] = nh;
-                    setHeights([...heightsRef.current]);
-                  }
-                }}
-                style={{ paddingTop: 8 }}
-              >
-                {g.render(measureAnim)}
-              </View>
-            ))}
-          </View>
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          style={{ position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 }}
+        >
+          {groups.map((g, i) => (
+            <View
+              key={`measure-${g.key}`}
+              collapsable={false}
+              onLayout={(e) => {
+                const nh = Math.round(e.nativeEvent.layout.height);
+                if (nh > 0 && Math.abs((heightsRef.current[i] ?? 0) - nh) > 0.5) {
+                  heightsRef.current = [...heightsRef.current];
+                  heightsRef.current[i] = nh;
+                  setHeights([...heightsRef.current]);
+                }
+              }}
+              style={{ paddingTop: 8 }}
+            >
+              {g.render(measureAnim)}
+            </View>
+          ))}
+        </View>
 
         {layout.map(({ g, i, h: measured, start }) => {
           const h = Math.max(1, measured || 1);

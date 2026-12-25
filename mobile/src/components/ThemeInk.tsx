@@ -332,6 +332,10 @@ export function ThemeInkHost() {
       1,
     );
     const maxR = farthest * 1.32 + CLEAR_MARGIN;
+    // The blob's smallest radius is about 0.84 * R (wobble) and it is slightly
+    // squashed vertically, so the screen is fully covered once R >= farthest*1.24.
+    const applyAtR = farthest * 1.24;
+    const finishAtR = farthest * 1.36;
     const now = () =>
       (globalThis as any).performance?.now ? (globalThis as any).performance.now() : Date.now();
     const start = now();
@@ -360,11 +364,11 @@ export function ThemeInkHost() {
       const blob = inkBlob(x, y, r, t);
       const drops = inkDroplets(x, y, r, t, vw, vh);
       setInkPath(drops ? `${blob}${drops}` : blob);
-      // The blob covers the whole screen from about t = 0.6. Apply the theme
-      // underneath now, while the ink still hides the app re-render, so the
-      // new screen is ready as soon as the ink leaves.
-      if (t >= 0.6) applyOnce();
-      if (t < 0.82) raf = requestAnimationFrame(frame);
+      // Once the blob fully covers the screen, apply the theme underneath
+      // while the ink still hides the app re-render, so the new screen is
+      // ready as soon as the ink leaves.
+      if (r >= applyAtR) applyOnce();
+      if (t < 1 && r < finishAtR) raf = requestAnimationFrame(frame);
       else finish();
     };
     raf = requestAnimationFrame(frame);
