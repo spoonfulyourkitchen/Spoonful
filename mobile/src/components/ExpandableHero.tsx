@@ -248,10 +248,10 @@ export function ExpandableHero({
       // only: pulling down opens it, dragging up closes it, and an upward drag
       // on a closed head does nothing - it never scrolls the page.
       onMoveShouldSetPanResponderCapture: (_e, g) =>
-        Math.abs(g.dy) >= 4 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.1,
+        Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
       onMoveShouldSetPanResponder: (_e, g) =>
-        Math.abs(g.dy) >= 4 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.1,
-      onPanResponderTerminationRequest: () => true,
+        Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
         pull.stopAnimation((v) => {
           pullRef.current = v;
@@ -301,6 +301,13 @@ export function ExpandableHero({
     outputRange: [0, OVERPULL_MAX],
     extrapolate: 'clamp',
   });
+
+  // Group heights are measured in a hidden, non-clipped twin (the native
+  // counterpart of the browser's ResizeObserver measurement). On Android a
+  // child inside a `height: 0` + overflow-hidden box reports 0 from onLayout,
+  // so the visible wrappers can never learn their natural height.
+  const needsMeasure = groups.length > 0 && (heights.length < groups.length || heights.some((h) => !h));
+  const measureAnim = pull.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' });
 
   return (
     <View
@@ -372,6 +379,33 @@ export function ExpandableHero({
 
       <View style={{ marginTop: 14 }}>
         {children}
+
+        {needsMeasure ? (
+          <View
+            pointerEvents="none"
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            style={{ position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 }}
+          >
+            {groups.map((g, i) => (
+              <View
+                key={`measure-${g.key}`}
+                collapsable={false}
+                onLayout={(e) => {
+                  const nh = Math.round(e.nativeEvent.layout.height);
+                  if (nh > 0 && Math.abs((heightsRef.current[i] ?? 0) - nh) > 0.5) {
+                    heightsRef.current = [...heightsRef.current];
+                    heightsRef.current[i] = nh;
+                    setHeights([...heightsRef.current]);
+                  }
+                }}
+                style={{ paddingTop: 8 }}
+              >
+                {g.render(measureAnim)}
+              </View>
+            ))}
+          </View>
+        ) : null}
 
         {layout.map(({ g, i, h: measured, start }) => {
           const h = Math.max(1, measured || 1);

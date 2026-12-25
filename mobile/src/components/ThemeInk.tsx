@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, Dimensions, StyleSheet, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { applyTheme, getThemeId, themeById } from '../theme';
 
 /**
@@ -12,7 +13,10 @@ import { applyTheme, getThemeId, themeById } from '../theme';
  * edge, no blur, no perfect circle — so the colour change reads like real ink
  * running over the page.
  *
- * On native (or with reduced motion) the theme switches cleanly in one step.
+ * On native the same blob path (same shape maths, easing and duration) is
+ * drawn with react-native-svg in the target theme's page colour, growing out
+ * of the tapped card; the theme swaps underneath once it covers the screen.
+ * With reduced motion the theme switches cleanly in one step.
  */
 
 const INK_MS = 1400;
@@ -126,6 +130,15 @@ export function ThemeInkHost() {
   const [req, setReq] = useState<InkRequest | null>(null);
   const [reduceMotion, setReduceMotion] = useState(readReducedMotionSync);
   const handledRef = useRef(0);
+  const [nativeInk, setNativeInk] = useState<{
+    key: number;
+    targetId: string;
+    x: number;
+    y: number;
+    vw: number;
+    vh: number;
+  } | null>(null);
+  const [inkPath, setInkPath] = useState('');
 
   useEffect(() => {
     listener = (next) => setReq(next);
@@ -173,8 +186,22 @@ export function ThemeInkHost() {
     const root: HTMLElement | null = doc?.getElementById ? doc.getElementById('root') : null;
     const win: any = (globalThis as any).window;
 
-    if (reduceMotion || !root || !doc?.body || !win) {
+    if (reduceMotion) {
       applyTheme(targetId);
+      return;
+    }
+    if (!root || !doc?.body || !win) {
+      // Native: no DOM clone to clip, so draw the ink blob with SVG instead.
+      const winSize = Dimensions.get('window');
+      setInkPath('');
+      setNativeInk({
+        key: req.key,
+        targetId,
+        x,
+        y,
+        vw: winSize.width || 1,
+        vh: winSize.height || 1,
+      });
       return;
     }
 
@@ -291,5 +318,78 @@ export function ThemeInkHost() {
     };
   }, [req, reduceMotion]);
 
+  // Native ink: the same organic blob and droplets as the web wipe (same shape
+  // maths, easing and duration). It grows from the tapped card in the target
+  // theme's page colour; when it covers the screen the theme swaps underneath.
+  useEffect(() => {
+    if (!nativeInk) return;
+    const { targetId, x, y, vw, vh } = nativeInk;
+    const farthest = Math.max(
+      Math.hypot(x, y),
+      Math.hypot(vw - x, y),
+      Math.hypot(x, vh - y),
+      Math.hypot(vw - x, vh - y),
+      1,
+    );
+    const maxR = farthest * 1.32 + CLEAR_MARGIN + 24;
+    const now = () =>
+      (globalThis as any).performance?.now ? (globalThis as any).performance.now() : Date.now();
+    const start = now();
+    let raf = 0;
+    let done = false;
+    let guard: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (raf) cancelAnimationFrame(raf);
+      if (guard) clearTimeout(guard);
+      setNativeInk(null);
+      setInkPath('');
+      applyTheme(targetId);
+    };
+    const frame = () => {
+      if (done) return;
+      const t = Math.min(1, (now() - start) / INK_MS);
+      const r = maxR * easeInk(t);
+      const blob = inkBlob(x, y, r, t);
+      const drops = inkDroplets(x, y, r, t, vw, vh);
+      setInkPath(drops ? `${blob}${drops}` : blob);
+      if (t < 1) raf = requestAnimationFrame(frame);
+      else finish();
+    };
+    raf = requestAnimationFrame(frame);
+    // Safety net (app in background, stalled frame loop): never leave the ink
+    // covering the app.
+    guard = setTimeout(finish, INK_MS + 1500);
+    return () => {
+      done = true;
+      if (raf) cancelAnimationFrame(raf);
+      if (guard) clearTimeout(guard);
+    };
+  }, [nativeInk]);
+
+  if (nativeInk) {
+    return (
+      <View pointerEvents="none" style={inkStyles.host}>
+        <Svg width={nativeInk.vw} height={nativeInk.vh} style={StyleSheet.absoluteFill}>
+          <Path d={inkPath} fill={themeById(nativeInk.targetId).bodyBg} />
+        </Svg>
+      </View>
+    );
+  }
+
   return null;
 }
+
+const inkStyles = StyleSheet.create({
+  host: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    zIndex: 99999,
+    elevation: 30,
+    overflow: 'hidden',
+  },
+});
