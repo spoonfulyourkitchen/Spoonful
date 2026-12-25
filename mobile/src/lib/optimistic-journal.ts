@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { api } from './api';
 import { convexClient } from './convex-auth';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Durable journal for optimistic delete/check actions.
 //
@@ -25,20 +26,15 @@ export type JournalOp = {
   payload?: any;
 };
 
-const STORAGE_KEY = 'spoonful:pending-journal:v1';
+const STORAGE_KEY = 'pending-journal:v1';
 const ops = new Map<string, JournalOp>();
 const listeners = new Set<() => void>();
 const replayListeners = new Set<() => void>();
 let journalVersion = 0;
 
-function hasStorage(): boolean {
-  return typeof localStorage !== 'undefined';
-}
-
-function load() {
-  if (!hasStorage()) return;
+async function load() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return;
@@ -47,19 +43,24 @@ function load() {
         ops.set(item.key, item as JournalOp);
       }
     }
+    if (ops.size) {
+      emit();
+      ensureFlush(1200);
+    }
   } catch {
     // ignore broken test data
   }
 }
 
 function persist() {
-  if (!hasStorage()) return;
-  try {
-    if (!ops.size) localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(ops.values())));
-  } catch {
-    // storage full / blocked: journal still works in memory
-  }
+  void (async () => {
+    try {
+      if (!ops.size) await AsyncStorage.removeItem(STORAGE_KEY);
+      else await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(ops.values())));
+    } catch {
+      // storage full / blocked: journal still works in memory
+    }
+  })();
 }
 
 function emit() {
@@ -291,8 +292,7 @@ async function flushJournal(): Promise<void> {
   }
 }
 
-load();
-if (ops.size) ensureFlush(1200);
+void load();
 try {
   supabase.auth.onAuthStateChange((_event, session) => {
     if (session && ops.size) ensureFlush(300);
