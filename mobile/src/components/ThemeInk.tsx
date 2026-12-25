@@ -338,14 +338,20 @@ export function ThemeInkHost() {
     let raf = 0;
     let done = false;
     let guard: ReturnType<typeof setTimeout> | null = null;
+    let themeApplied = false;
+    const applyOnce = () => {
+      if (themeApplied) return;
+      themeApplied = true;
+      applyTheme(targetId);
+    };
     const finish = () => {
       if (done) return;
       done = true;
       if (raf) cancelAnimationFrame(raf);
       if (guard) clearTimeout(guard);
+      applyOnce();
       setNativeInk(null);
       setInkPath('');
-      applyTheme(targetId);
     };
     const frame = () => {
       if (done) return;
@@ -354,7 +360,11 @@ export function ThemeInkHost() {
       const blob = inkBlob(x, y, r, t);
       const drops = inkDroplets(x, y, r, t, vw, vh);
       setInkPath(drops ? `${blob}${drops}` : blob);
-      if (t < 0.8) raf = requestAnimationFrame(frame);
+      // The blob covers the whole screen from about t = 0.6. Apply the theme
+      // underneath now, while the ink still hides the app re-render, so the
+      // new screen is ready as soon as the ink leaves.
+      if (t >= 0.6) applyOnce();
+      if (t < 0.82) raf = requestAnimationFrame(frame);
       else finish();
     };
     raf = requestAnimationFrame(frame);

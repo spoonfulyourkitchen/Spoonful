@@ -121,6 +121,7 @@ export function ExpandableHero({
   openAllLabel,
   openAllCount,
   hintLabel,
+  onDragChange,
   style,
   paddingBottom = 16,
 }: {
@@ -137,6 +138,8 @@ export function ExpandableHero({
   openAllLabel?: string;
   openAllCount?: number;
   hintLabel?: string;
+  /** Tells a parent list/scroll view to keep still while a finger is on the head. */
+  onDragChange?: (active: boolean) => void;
   style?: StyleProp<ViewStyle>;
   paddingBottom?: number;
 }) {
@@ -154,6 +157,8 @@ export function ExpandableHero({
   const pullRef = useRef(0);
   const dragRef = useRef({ active: false, startPull: 0 });
   const snapRef = useRef<(target: number, velocity?: number) => void>(() => {});
+  const onDragChangeRef = useRef(onDragChange);
+  onDragChangeRef.current = onDragChange;
 
   useEffect(() => {
     const id = pull.addListener(({ value }) => {
@@ -247,12 +252,18 @@ export function ExpandableHero({
       // swipes stay with the chips. A finger on the head belongs to the head
       // only: pulling down opens it, dragging up closes it, and an upward drag
       // on a closed head does nothing - it never scrolls the page.
+      // Claim touches on the head at touch-down (chips and buttons still win
+      // because they are deeper and claim first). This blocks the native
+      // ScrollView/FlatList from taking the gesture while the finger is on the
+      // head, which is exactly what webapp/src/web/glue.ts does on the web.
+      onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponderCapture: (_e, g) =>
         Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
       onMoveShouldSetPanResponder: (_e, g) =>
         Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
+        onDragChangeRef.current?.(true);
         pull.stopAnimation((v) => {
           pullRef.current = v;
         });
@@ -273,12 +284,14 @@ export function ExpandableHero({
         pull.setValue(next);
       },
       onPanResponderRelease: (_e, g) => {
+        onDragChangeRef.current?.(false);
         dragRef.current.active = false;
         const current = pullRef.current;
         const target = project(current, g.vy);
         snapRef.current(target, g.vy);
       },
       onPanResponderTerminate: () => {
+        onDragChangeRef.current?.(false);
         dragRef.current.active = false;
         snapRef.current(Math.round(levelRef.current), 0);
       },
@@ -434,17 +447,7 @@ export function ExpandableHero({
                 overflow: 'hidden',
               }}
             >
-              <View
-                onLayout={(e) => {
-                  const nh = Math.round(e.nativeEvent.layout.height);
-                  if (nh > 0 && Math.abs((heightsRef.current[i] ?? 0) - nh) > 0.5) {
-                    heightsRef.current = [...heightsRef.current];
-                    heightsRef.current[i] = nh;
-                    setHeights([...heightsRef.current]);
-                  }
-                }}
-                style={{ paddingTop: 8 }}
-              >
+              <View collapsable={false} style={{ paddingTop: 8 }}>
                 {g.render(anim)}
               </View>
             </Animated.View>

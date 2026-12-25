@@ -132,6 +132,7 @@ export function AssistantScreen() {
   const [kidFriendly, setKidFriendly] = useState(false);
   const [equipment, setEquipment] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [heroDrag, setHeroDrag] = useState(false);
   const [favoriteCuisines, setFavoriteCuisines] = useState<string[]>([]);
   
   const [videoUrl, setVideoUrl] = useState('');
@@ -546,8 +547,9 @@ export function AssistantScreen() {
 
   return (
     <Page>
-      <ScrollView ref={scrollRef} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom }} keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled onScroll={tabScrollHandler} scrollEventThrottle={16}>
+      <ScrollView ref={scrollRef} scrollEnabled={!heroDrag} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom }} keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled onScroll={tabScrollHandler} scrollEventThrottle={16}>
         <ExpandableHero
+          onDragChange={setHeroDrag}
           eyebrow={tr2('Spoonful · KI-Chef', 'Spoonful · AI Chef', lang)}
           title={t('assistant.title')}
           hintLabel={tr2('Weiter ziehen', 'Pull down for more', lang)}
