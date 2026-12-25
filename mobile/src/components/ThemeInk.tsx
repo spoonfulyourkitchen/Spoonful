@@ -331,7 +331,7 @@ export function ThemeInkHost() {
       Math.hypot(vw - x, vh - y),
       1,
     );
-    const maxR = farthest * 1.32 + CLEAR_MARGIN + 24;
+    const maxR = farthest * 1.32 + CLEAR_MARGIN;
     const now = () =>
       (globalThis as any).performance?.now ? (globalThis as any).performance.now() : Date.now();
     const start = now();
@@ -354,7 +354,7 @@ export function ThemeInkHost() {
       const blob = inkBlob(x, y, r, t);
       const drops = inkDroplets(x, y, r, t, vw, vh);
       setInkPath(drops ? `${blob}${drops}` : blob);
-      if (t < 1) raf = requestAnimationFrame(frame);
+      if (t < 0.8) raf = requestAnimationFrame(frame);
       else finish();
     };
     raf = requestAnimationFrame(frame);

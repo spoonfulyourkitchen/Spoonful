@@ -306,7 +306,6 @@ export function ExpandableHero({
   // counterpart of the browser's ResizeObserver measurement). On Android a
   // child inside a `height: 0` + overflow-hidden box reports 0 from onLayout,
   // so the visible wrappers can never learn their natural height.
-  const needsMeasure = groups.length > 0 && (heights.length < groups.length || heights.some((h) => !h));
   const measureAnim = pull.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' });
 
   return (
@@ -380,9 +379,9 @@ export function ExpandableHero({
       <View style={{ marginTop: 14 }}>
         {children}
 
-        {needsMeasure ? (
-          <View
-            pointerEvents="none"
+        <View
+          collapsable={false}
+          pointerEvents="none"
             accessible={false}
             importantForAccessibility="no-hide-descendants"
             style={{ position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 }}
@@ -405,7 +404,6 @@ export function ExpandableHero({
               </View>
             ))}
           </View>
-        ) : null}
 
         {layout.map(({ g, i, h: measured, start }) => {
           const h = Math.max(1, measured || 1);
@@ -423,6 +421,7 @@ export function ExpandableHero({
             : 0;
           return (
             <Animated.View
+              collapsable={false}
               key={g.key}
               pointerEvents={targetLevel > i ? 'auto' : 'none'}
               style={{
