@@ -11,11 +11,19 @@ A design update: the menu pushes the screen aside, the tab bar got smoother, and
 - **Transitions:** a tapped recipe card becomes the page, menus grow from their button, pages enter softly.
 - **Micro-interactions:** liquid heart when saving a favourite, hand-drawn check marks in the shopping list, toggle squash, hold-to-confirm delete, search field growth on focus, progress sheen on busy buttons.
 - **Polish:** concentric corner radii, tinted shadows on coloured surfaces, tabular numbers, `svh` full height, better wrapping for long words, and complete web title, description and preview image tags.
+- **AI Chef profile line:** the describe box now lists the real data the AI uses: goal, diet, daily calories, allergies, cooking experience and favourite cuisines. With no profile it says the chef cooks neutrally.
+- **Goal suggestion:** when your weight trend no longer fits your goal, the Tracker suggests a new goal and recalculates calories, protein, carbs and fat from your latest weight. One tap updates the app and syncs goal and body data to your account.
+- **Profile edits:** goal, diet, allergies, experience, household and cuisines save once and sync to your account.
+- **Offline and sync:** shopping list, collections and household data stay readable offline; household writes are queued and replayed; offline shopping adds are kept; profile edits are queued and merged; meals send all macros; sync resumes on app start, on return to the foreground and when the network returns. Fewer background connection checks.
+- **Swipe back anywhere:** on iOS, swipe from any point on the screen to go back in the main stacks (the recipe detail page keeps its own swipe back).
+- **Active tab:** tap the active tab to scroll that screen back to the top.
+- **Tracker shortcuts:** the quick menu now grows out of the Tracker tab.
+- **Web:** form fields use 16px on touch screens so the browser does not zoom on focus; lighter tracker and water animations; touch behaviour set on controls.
 
 ### Checks
 
-- TypeScript and the web build pass.
-- Main flows checked in the browser in phone size: tabs, menu, swipe and hold gestures, search, filter cards, delete, favourite and reload.
+- Version check, TypeScript, Jest tests, ESLint and the web build pass; the release APK passes the APK check (arm64-v8a and armeabi-v7a, Hermes bundle, no secrets).
+- Main flows checked in the browser in phone size: tabs, menu, swipe and hold gestures, search, filter cards, delete, favourite and reload, plus personalization: AI profile line, profile edits, goal suggestion, account sync, offline queue and reload.
 
 ### Installation
 

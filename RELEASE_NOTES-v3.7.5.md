@@ -24,3 +24,22 @@ A design update: the menu pushes the screen aside, the tab bar got smoother, and
 - Shopping checks draw themselves and squash softly when tapped.
 - Buttons that are busy show a moving progress sheen instead of only a spinner.
 - Tinted shadows on coloured surfaces, tabular numbers, full-height layout with `svh`, word wrapping for long words, and complete title, description and preview image tags for the web.
+
+### AI Chef and personalization
+
+- **Honest profile line:** the describe box now lists the real data the AI Chef uses: goal, diet, daily calories, allergies, cooking experience and favourite cuisines. With no saved profile it says the chef cooks neutrally.
+- **Working goal suggestion:** when your weight trend no longer fits your goal, the Tracker suggests a new goal and recalculates calories, protein, carbs and fat from your latest weight and current body data. One tap updates the Tracker, daily plan and AI Chef, and syncs goal and body data to your account.
+- **Profile edits:** weight, age, height, activity, goal, diet, allergies, experience, household and cuisines save once per change, update the whole app, and sync to your account.
+
+### Offline and sync
+
+- Shopping list, saved collections and household data stay readable without a connection. Household writes are queued and replayed; offline shopping adds are kept; profile edits are queued and merged so the newest change wins.
+- Tracker meals now send all macros when the connection returns. Sync resumes on app start, when the app returns to the foreground, and when the network comes back.
+- Fewer background connection checks; the web app follows the browser's online and offline events.
+
+### Gestures and web
+
+- **Swipe back anywhere:** on iOS, swipe from any point on the screen to go back in the main stacks. The recipe detail page keeps its own swipe back for its shared-element transition.
+- **Tap the active tab** to scroll that screen back to the top.
+- Tracker quick shortcuts now grow out of the Tracker tab.
+- Web: form fields use 16px on touch screens, so the browser does not zoom in when you tap a field. Tracker and water animations are lighter on the web, and controls declare their touch behaviour.
