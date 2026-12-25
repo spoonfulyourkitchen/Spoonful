@@ -20,7 +20,7 @@ import {
 import { showNotice } from '../components/AppNotice';
 import { tr2 } from '../lib/hardcoded-l10n';
 import { AnimatedCheck } from '../components/motion';
-import { tabScrollHandler } from '../navigation/tab-scroll';
+import { tabScrollHandler, useScrollTopOnTabPress } from '../navigation/tab-scroll';
 import { newTempId } from '../lib/temp-entries';
 import {
   applyJournalToRows,
@@ -45,6 +45,8 @@ type Item = LocalShoppingItem & { shared?: boolean };
 
 export function ShoppingScreen() {
   const insets = useSafeAreaInsets();
+  const scrollRef = useRef<any>(null);
+  useScrollTopOnTabPress(scrollRef);
   const { t, tn, lang } = useTranslation();
   const rowsLive = useQuery(api.shoppingList.list) as any[] | undefined;
   const { data: rows } = useCachedList<any>('shopping', rowsLive);
@@ -327,7 +329,7 @@ export function ShoppingScreen() {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + Math.max(insets.bottom, 0) }} keyboardShouldPersistTaps="handled" onScroll={onListScroll} scrollEventThrottle={16}>
+      <ScrollView ref={scrollRef} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + Math.max(insets.bottom, 0) }} keyboardShouldPersistTaps="handled" onScroll={onListScroll} scrollEventThrottle={16}>
         <PageHeader
           eyebrow={t('shopping.whatYouNeed')}
           title={t('shopping.title')}

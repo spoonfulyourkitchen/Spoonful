@@ -9,7 +9,7 @@ import { api } from '../lib/api';
 import { colors } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
-import { tabScrollHandler } from '../navigation/tab-scroll';
+import { tabScrollHandler, useScrollTopOnTabPress } from '../navigation/tab-scroll';
 import { AppButton, EmptyState, GlassCard, SearchField } from '../components/ui';
 import { ExpandableHero, HeroChip, RevealItem } from '../components/ExpandableHero';
 import { RecipeImage } from '../components/RecipeImage';
@@ -26,6 +26,8 @@ type KitchenItem = { kind: 'mine' | 'saved'; doc: any };
 
 export function MyRecipesScreen() {
   const insets = useSafeAreaInsets();
+  const scrollRef = useRef<any>(null);
+  useScrollTopOnTabPress(scrollRef);
   const mineLive = useQuery(api.recipes.list);
   const { data: mine, apply: applyMine } = useCachedList('mine', mineLive);
   const savedLive = useQuery(api.savedRecipes.list);
@@ -259,7 +261,7 @@ export function MyRecipesScreen() {
           />
         </ScrollView>
       ) : (
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, gap: 12, paddingBottom: 96 + insets.bottom }} onScroll={tabScrollHandler} scrollEventThrottle={16}>
+        <ScrollView ref={scrollRef} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, gap: 12, paddingBottom: 96 + insets.bottom }} onScroll={tabScrollHandler} scrollEventThrottle={16}>
           {filtered.map((item) => (
             <KitchenCard
               key={`${item.kind}-${item.doc._id}`}

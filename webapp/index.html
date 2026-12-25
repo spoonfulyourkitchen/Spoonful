@@ -86,6 +86,14 @@
         appearance: none;
         color-scheme: inherit;
       }
+      /* Touch devices (iOS Safari): 16px inputs stop the auto zoom when a field is focused. */
+      @media (hover: none) and (pointer: coarse) {
+        input,
+        textarea,
+        select {
+          font-size: 16px !important;
+        }
+      }
       input,
       textarea {
         font: inherit;

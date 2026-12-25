@@ -27,7 +27,7 @@ import { navigate } from '../navigation/rootRef';
 import { Chip, EmptyState, GlassCard, SearchField } from '../components/ui';
 import { CountUp, clampNum, easeOutSoft } from '../components/motion';
 import { ExpandableHero, HeroChip, RevealItem } from '../components/ExpandableHero';
-import { tabScrollHandler } from '../navigation/tab-scroll';
+import { tabScrollHandler, useScrollTopOnTabPress } from '../navigation/tab-scroll';
 import { TutorialTarget } from '../components/TutorialTarget';
 import { tutorialAction, useTutorialTarget } from '../lib/tutorial';
 import { RecipeImage } from '../components/RecipeImage';
@@ -317,6 +317,7 @@ export function LibraryScreen() {
   const itemsLenRef = useRef(0);
   const loadingRef = useRef(false);
   const listRef = useRef<any>(null);
+  useScrollTopOnTabPress(listRef, 'flat');
 
   // The catalog meta (filter choices) is only needed when the filter sheet
   // opens. Asking for it at every library start cost an extra slow RPC.

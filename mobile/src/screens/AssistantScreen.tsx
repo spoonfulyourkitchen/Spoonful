@@ -22,7 +22,7 @@ import { api } from '../lib/api';
 import { colors, mutedOn, readableText, rgbaHelper, subscribeTheme } from '../theme';
 import { Page } from '../navigation/Shell';
 import { navigate } from '../navigation/rootRef';
-import { tabScrollHandler } from '../navigation/tab-scroll';
+import { tabScrollHandler, useScrollTopOnTabPress } from '../navigation/tab-scroll';
 import { AppButton, Chip, GlassCard, TextField } from '../components/ui';
 import { ExpandableHero, HeroChip, RevealItem } from '../components/ExpandableHero';
 import { RecipeImage } from '../components/RecipeImage';
@@ -99,6 +99,8 @@ function newRecipeId(): string {
 
 export function AssistantScreen() {
   const insets = useSafeAreaInsets();
+  const scrollRef = useRef<any>(null);
+  useScrollTopOnTabPress(scrollRef);
   const generate = useAction(api.ai.generateRecipe);
   const profile = useQuery(api.users.currentUser) as any;
   const localPrefs = useLocalPrefs();
@@ -544,7 +546,7 @@ export function AssistantScreen() {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom }} keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled onScroll={tabScrollHandler} scrollEventThrottle={16}>
+      <ScrollView ref={scrollRef} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom }} keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled onScroll={tabScrollHandler} scrollEventThrottle={16}>
         <ExpandableHero
           eyebrow={tr2('Spoonful · KI-Chef', 'Spoonful · AI Chef', lang)}
           title={t('assistant.title')}

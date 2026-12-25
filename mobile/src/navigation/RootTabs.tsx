@@ -23,7 +23,7 @@ import { openBarcode } from '../components/BarcodeHost';
 import { setPendingBarcode } from '../lib/scan-bus';
 import { useTranslation } from '../lib/i18n';
 import { useTutorialTarget } from '../lib/tutorial';
-import { resetTabScroll, subscribeTabScroll } from './tab-scroll';
+import { requestTabScrollTop, resetTabScroll, subscribeTabScroll } from './tab-scroll';
 import { easeOutSoft } from '../components/motion';
 import { tr2 } from '../lib/hardcoded-l10n';
 
@@ -357,7 +357,11 @@ function AppTabBar({ state, navigation, onOpenShortcuts, onCloseShortcuts, onInd
             onPress={() => {
               onCloseShortcuts?.();
               const ev = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-              if (!focused && !ev.defaultPrevented) navigation.navigate(route.name);
+              if (focused) {
+                requestTabScrollTop();
+              } else if (!ev.defaultPrevented) {
+                navigation.navigate(route.name);
+              }
             }}
           />
         );
@@ -369,10 +373,13 @@ function AppTabBar({ state, navigation, onOpenShortcuts, onCloseShortcuts, onInd
 function TrackerShortcuts({
   open,
   bottom,
+  originX,
   onClose,
 }: {
   open: boolean;
   bottom: number;
+  /** Local x of the Tracker tab so the card grows out of the button tapped. */
+  originX: number;
   onClose: () => void;
 }) {
   const { t, lang } = useTranslation();
@@ -477,9 +484,10 @@ function TrackerShortcuts({
           shadowOffset: { width: 0, height: 16 },
           elevation: 12,
           opacity: card,
+          transformOrigin: `${Math.max(0, originX)}px 100%`,
           transform: [
-            { translateY: card.interpolate({ inputRange: [0, 1], outputRange: [34, 0] }) },
-            { scale: card.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }) },
+            { translateY: card.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) },
+            { scale: card.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) },
           ],
         }}
       >
@@ -548,7 +556,10 @@ function TrackerShortcuts({
 
 export function RootTabs() {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const barHeight = TAB_BAR_OPEN + Math.max(insets.bottom, 6);
+  // Tracker is the 4th of six equal tab columns (index 3).
+  const trackerOriginX = (width * 3.5) / 6 - 12;
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const lastIndex = useRef<number | null>(null);
 
@@ -586,7 +597,7 @@ export function RootTabs() {
           <Tab.Screen key={name} name={name} component={SCREENS[name]} />
         ))}
       </Tab.Navigator>
-      <TrackerShortcuts open={shortcutsOpen} bottom={barHeight} onClose={() => setShortcutsOpen(false)} />
+      <TrackerShortcuts open={shortcutsOpen} bottom={barHeight} originX={trackerOriginX} onClose={() => setShortcutsOpen(false)} />
     </View>
   );
 }

@@ -27,7 +27,7 @@ import {
   type Sex,
 } from '../lib/nutrition-profile';
 import { useTranslation } from '../lib/i18n';
-import { tabScrollHandler } from '../navigation/tab-scroll';
+import { tabScrollHandler, useScrollTopOnTabPress } from '../navigation/tab-scroll';
 import { easeOutSoft } from '../components/motion';
 
 function startOfDay(ts: number) {
@@ -52,6 +52,8 @@ function pctOf(value: number, goal: number): number {
 
 export function TrackerScreen({ route }: any) {
   const insets = useSafeAreaInsets();
+  const scrollRef = useRef<any>(null);
+  useScrollTopOnTabPress(scrollRef);
   const entriesLive = useQuery(api.calorieEntries.list);
   const { data: entries, apply } = useCachedList('tracker', entriesLive);
   const logManual = useMutation(api.calorieEntries.logManual);
@@ -344,7 +346,7 @@ export function TrackerScreen({ route }: any) {
 
   return (
     <Page>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom }} keyboardShouldPersistTaps="handled" onScroll={tabScrollHandler} scrollEventThrottle={16}>
+      <ScrollView ref={scrollRef} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom }} keyboardShouldPersistTaps="handled" onScroll={tabScrollHandler} scrollEventThrottle={16}>
         <PageHeader
             eyebrow={t('s.trackEyebrow')}
             title={t('tracker.title')}

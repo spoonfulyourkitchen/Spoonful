@@ -16,7 +16,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { tabScrollHandler } from '../navigation/tab-scroll';
+import { tabScrollHandler, useScrollTopOnTabPress } from '../navigation/tab-scroll';
 import { Alert } from '../lib/alert';
 import {
   ArrowRight,
@@ -103,6 +103,8 @@ function textInputFocused(): boolean {
 
 export function HouseholdScreen() {
   const insets = useSafeAreaInsets();
+  const scrollRef = useRef<any>(null);
+  useScrollTopOnTabPress(scrollRef);
   const { t, tn, lang } = useTranslation();
 
   const householdLive = useQuery(api.household.mine) as any;
@@ -1246,6 +1248,7 @@ export function HouseholdScreen() {
       ) : null}
 
       <ScrollView
+        ref={scrollRef}
         onScroll={tabScrollHandler}
         scrollEventThrottle={16}
         contentContainerStyle={{ paddingBottom: 96 + insets.bottom, flexGrow: 1 }}
