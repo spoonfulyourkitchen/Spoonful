@@ -328,6 +328,13 @@ export function ExpandableHero({
   return (
     <View
       {...pan.panHandlers}
+      // Disable the parent list's scroll for the whole touch on the head, so
+      // FlatList/ScrollView cannot steal a vertical pull before the head's
+      // pan responder claims it (it claims on vertical move, not touch-down,
+      // so horizontal child gestures such as the meal-chip swipe survive).
+      onTouchStart={() => onDragChangeRef.current?.(true)}
+      onTouchEnd={() => onDragChangeRef.current?.(false)}
+      onTouchCancel={() => onDragChangeRef.current?.(false)}
       // Must stay a prop, not a style entry: webapp/src/web/glue.ts
       // (guardPullToRefresh) looks for [data-pull-head="1"] on the DOM node.
       // React Native Web hyphenates the camelCase key to data-pull-head.
