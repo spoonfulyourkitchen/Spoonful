@@ -96,7 +96,7 @@ export function LibraryScreen() {
   const { width: windowWidth } = useWindowDimensions();
   
   const tileWidth = Math.floor((windowWidth - 36 - 12) / 2);
-  const [searchInput, setSearchInput] = useState('');
+  const [searchSeed, setSearchSeed] = useState('');
   const [search, setSearch] = useState('');
   const [cuisine, setCuisine] = useState('all');
   const [mealType, setMealType] = useState('all');
@@ -219,7 +219,10 @@ export function LibraryScreen() {
         filtersRaw.current = raw;
         const s = JSON.parse(raw);
         if (!s || typeof s !== 'object') return;
-        if (typeof s.search === 'string') setSearchInput(s.search);
+        if (typeof s.search === 'string') {
+          setSearchSeed(s.search);
+          setSearch(s.search.trim());
+        }
         if (typeof s.cuisine === 'string') setCuisine(s.cuisine);
         if (typeof s.mealType === 'string') setMealType(s.mealType);
         if (typeof s.mealSlot === 'string' && (MEAL_SLOTS as string[]).includes(s.mealSlot)) {
@@ -240,9 +243,9 @@ export function LibraryScreen() {
 
   useEffect(() => {
     if (!filtersLoaded.current) return;
-    const payload = JSON.stringify({ search: searchInput, cuisine, mealType, mealSlot, timeRange, calories, difficulty, diets, sort });
+    const payload = JSON.stringify({ search, cuisine, mealType, mealSlot, timeRange, calories, difficulty, diets, sort });
     AsyncStorage.setItem(FILTERS_KEY, payload).catch(() => {});
-  }, [searchInput, cuisine, mealType, mealSlot, timeRange, calories, difficulty, diets, sort]);
+  }, [search, cuisine, mealType, mealSlot, timeRange, calories, difficulty, diets, sort]);
 
   useEffect(() => {
     if (dietInit.current || !profile) return;
@@ -302,11 +305,6 @@ export function LibraryScreen() {
     setDiets(normDiets(p.diets));
     setSort(p.sort ?? 'title');
   };
-
-  useEffect(() => {
-    const id = setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(id);
-  }, [searchInput]);
 
   const [items, setItems] = useState<LibraryRecipe[]>([]);
   const [total, setTotal] = useState(0);
@@ -623,6 +621,50 @@ export function LibraryScreen() {
     [t],
   );
 
+  const keyExtractor = useCallback((r: LibraryRecipe) => r.id, []);
+  const renderItem = useCallback(
+    ({ item, index }: { item: LibraryRecipe; index: number }) => (
+      <View>
+        {groupByTime && (index === 0 || timeBucket(totalMinutes(orderedItems[index - 1])) !== timeBucket(totalMinutes(item))) ? (
+          <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.textSecondary, marginTop: 10, marginBottom: 4 }}>
+            {
+              [`< 15 ${t('common.min')}`, `15-30 ${t('common.min')}`, `30-60 ${t('common.min')}`, `> 60 ${t('common.min')}`][
+                timeBucket(totalMinutes(item))
+              ]
+            }
+          </Text>
+        ) : null}
+        {index === 0 ? (
+          <TutorialTarget id="tut-library-card" style={{ flex: 1 }}>
+            <RecipeTile
+              recipe={item}
+              title={titleTexts[item.title] ?? item.title}
+              quickReport={quickReport}
+              onReport={quickReportImage}
+              onOpen={(r, origin) => {
+                tutorialAction('tut-library-card');
+                openRecipe(r, origin);
+              }}
+              width={tileWidth}
+              single={groupByTime}
+            />
+          </TutorialTarget>
+        ) : (
+          <RecipeTile
+            recipe={item}
+            title={titleTexts[item.title] ?? item.title}
+            quickReport={quickReport}
+            onReport={quickReportImage}
+            onOpen={openRecipe}
+            width={tileWidth}
+            single={groupByTime}
+          />
+        )}
+      </View>
+    ),
+    [groupByTime, orderedItems, t, titleTexts, quickReport, quickReportImage, openRecipe, tileWidth],
+  );
+
   if (conn === 'offline') {
     return (
       <OfflineTv
@@ -805,13 +847,10 @@ export function LibraryScreen() {
 
       <View style={{ marginTop: 6 }}>
         <TutorialTarget id="tut-library-search">
-          <SearchField
-            value={searchInput}
-            onChangeText={(v) => {
-              setSearchInput(v);
-              tutorialAction('tut-library-search');
-            }}
+          <LibrarySearchField
+            initialValue={searchSeed}
             placeholder={t('library.searchIngredients')}
+            onSearch={setSearch}
           />
         </TutorialTarget>
       </View>
@@ -926,7 +965,7 @@ export function LibraryScreen() {
         key={groupByTime ? 'grouped' : 'grid'}
         data={orderedItems}
         numColumns={groupByTime ? 1 : 2}
-        keyExtractor={(r) => r.id}
+        keyExtractor={keyExtractor}
         columnWrapperStyle={groupByTime ? undefined : { gap: 12, alignItems: 'flex-start' }}
         contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom, gap: 12 }}
         keyboardShouldPersistTaps="handled"
@@ -961,49 +1000,11 @@ export function LibraryScreen() {
           )
         }
         ListFooterComponent={listFooter}
-        renderItem={({ item, index }) => (
-          <View>
-            {groupByTime && (index === 0 || timeBucket(totalMinutes(orderedItems[index - 1])) !== timeBucket(totalMinutes(item))) ? (
-              <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.textSecondary, marginTop: 10, marginBottom: 4 }}>
-                {
-                  [`< 15 ${t('common.min')}`, `15-30 ${t('common.min')}`, `30-60 ${t('common.min')}`, `> 60 ${t('common.min')}`][
-                    timeBucket(totalMinutes(item))
-                  ]
-                }
-              </Text>
-            ) : null}
-            {index === 0 ? (
-              
-              <TutorialTarget id="tut-library-card" style={{ flex: 1 }}>
-                <RecipeTile
-                  recipe={item}
-                  title={titleTexts[item.title] ?? item.title}
-                  quickReport={quickReport}
-                  onReport={quickReportImage}
-                  onOpen={(r, origin) => {
-                    tutorialAction('tut-library-card');
-                    openRecipe(r, origin);
-                  }}
-                  width={tileWidth}
-                  single={groupByTime}
-                />
-              </TutorialTarget>
-            ) : (
-              <RecipeTile
-                recipe={item}
-                title={titleTexts[item.title] ?? item.title}
-                quickReport={quickReport}
-                onReport={quickReportImage}
-                onOpen={openRecipe}
-                width={tileWidth}
-                single={groupByTime}
-              />
-            )}
-          </View>
-        )}
+        renderItem={renderItem}
       />
 
-      <Modal visible={filtersOpen} transparent animationType="fade" onRequestClose={() => setFiltersOpen(false)} statusBarTranslucent>
+      {filtersOpen ? (
+      <Modal visible transparent animationType="fade" onRequestClose={() => setFiltersOpen(false)} statusBarTranslucent>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: colors.overlayStrong }}>
           <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
             <Pressable style={{ flex: 1 }} onPress={() => setFiltersOpen(false)} />
@@ -1218,7 +1219,9 @@ export function LibraryScreen() {
             </View>
           </View>
         </KeyboardAvoidingView></Modal>
-      <Modal visible={cuisineOpen} transparent animationType="fade" onRequestClose={() => setCuisineOpen(false)} statusBarTranslucent>
+      ) : null}
+      {cuisineOpen ? (
+      <Modal visible transparent animationType="fade" onRequestClose={() => setCuisineOpen(false)} statusBarTranslucent>
         <View style={{ flex: 1, backgroundColor: colors.overlayStrong, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
           <Pressable style={{ flex: 1 }} onPress={() => setCuisineOpen(false)} />
           <View style={{ backgroundColor: colors.bg, borderRadius: 24, maxHeight: '78%' }}>
@@ -1269,10 +1272,49 @@ export function LibraryScreen() {
           </View>
         </View>
       </Modal>
+      ) : null}
 
     </Page>
   );
 }
+
+/**
+ * Search box with a local draft value. Typing only redraws this small field;
+ * the library screen (head, chips, list) re-renders once when the debounced
+ * search term is ready.
+ */
+const LibrarySearchField = React.memo(function LibrarySearchField({
+  initialValue,
+  placeholder,
+  onSearch,
+}: {
+  initialValue: string;
+  placeholder: string;
+  onSearch: (value: string) => void;
+}) {
+  const [value, setValue] = useState(initialValue);
+  const seedRef = useRef(initialValue);
+  // A saved search that arrives from storage refills the field once.
+  useEffect(() => {
+    if (seedRef.current === initialValue) return;
+    seedRef.current = initialValue;
+    setValue(initialValue);
+  }, [initialValue]);
+  useEffect(() => {
+    const id = setTimeout(() => onSearch(value.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(id);
+  }, [value, onSearch]);
+  return (
+    <SearchField
+      value={value}
+      onChangeText={(v) => {
+        setValue(v);
+        tutorialAction('tut-library-search');
+      }}
+      placeholder={placeholder}
+    />
+  );
+});
 
 function FilterSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (

@@ -38,8 +38,12 @@ export function HeroDrag({
           if (success) cb.current.onEnd(e.velocityY / 1000);
           else cb.current.onCancel();
         })
-        .onFinalize((_e, success) => {
-          if (!success) cb.current.onCancel();
+        // onFinalize always runs after onEnd. Both paths end in the same
+        // guarded finish, so the head can never stay stuck between two
+        // groups even when the end callback is missed.
+        .onFinalize((e, success) => {
+          if (success) cb.current.onEnd(e.velocityY / 1000);
+          else cb.current.onCancel();
         }),
     [],
   );

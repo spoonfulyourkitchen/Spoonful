@@ -8,7 +8,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronDown, SlidersHorizontal } from 'lucide-react-native';
+import { ArrowDown, ChevronDown, SlidersHorizontal } from 'lucide-react-native';
 import { colors, fonts, mutedOn, readableText, rgbaHelper } from '../theme';
 import { HeroDrag } from './HeroDrag';
 import type { HeroDragCallbacks } from './hero-drag.types';
@@ -20,9 +20,10 @@ import { MenuOrb } from './ui';
  *
  * The head follows the finger 1:1 while dragging: each group of controls grows
  * directly with the pull distance (no fixed step size). At the top of a group
- * a further pull resists softly. On release the head springs to the nearest
- * group boundary, taking the fling velocity into account. The page content
- * below is pushed down by the head height in the same frame.
+ * a further pull resists softly. On release the head glides with an ease-in-out
+ * curve to a group boundary; the stop positions are fixed (never in the middle
+ * of a row). A quick flick moves exactly one group in its direction. The page
+ * content below is pushed down by the head height in the same frame.
  */
 
 export type HeroGroup = {
@@ -31,28 +32,25 @@ export type HeroGroup = {
   render: (anim: Animated.AnimatedInterpolation<number>) => React.ReactNode;
 };
 
-/** Staggered chip reveal inside a group (0 -> 1). */
+/**
+ * Chip container inside a group. The chips fade in with their whole group:
+ * the group box animates height and opacity in one step. Every chip used to
+ * carry its own opacity animation, which cost one bridge update per chip and
+ * frame on the phone - that made the pull stutter, so the chips stay put.
+ */
 export function RevealItem({
-  anim,
-  index,
   children,
   style,
 }: {
-  anim: Animated.AnimatedInterpolation<number>;
-  index: number;
+  /** Kept for the group render API; the reveal is done by the group box. */
+  anim?: Animated.AnimatedInterpolation<number>;
+  index?: number;
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
-  const start = Math.min(0.5, index * 0.12);
-  const end = Math.min(0.97, start + 0.5);
-  const opacity = anim.interpolate({
-    inputRange: [start, end, 1],
-    outputRange: [0, 1, 1],
-    extrapolate: 'clamp',
-  });
-  // Fade in place only: sliders and chip rows must never slide or bounce while
-  // the head is pulled (that felt unclean on the phone).
-  return <Animated.View style={[style, { opacity }]}>{children}</Animated.View>;
+  // The group box already fades the whole row in; the chips stay put while the
+  // head is pulled (sliding or bouncing chips felt unclean on the phone).
+  return <View style={style}>{children}</View>;
 }
 
 export function HeroChip({
@@ -106,8 +104,13 @@ export function HeroChip({
   );
 }
 
-/** Soft over-pull allowance past the last group. */
-const OVERPULL_MAX = 34;
+/** Soft over-pull allowance past the last group (the arrow zone). */
+const OVERPULL_MAX = 48;
+/** Extra pull past the end that turns a release into closing the head. */
+const OVER_CLOSE = 10;
+
+/** How the head settles: eased in and out at a group boundary, eased out when it shoots back. */
+type SnapCurve = 'inOut' | 'out';
 
 export function ExpandableHero({
   eyebrow,
@@ -152,16 +155,39 @@ export function ExpandableHero({
   const levelRef = useRef(0);
   /** Pull in pixels (follows the finger, snaps to group boundaries). */
   const pull = useRef(new Animated.Value(0)).current;
+  /** Latest pull target; the animated value follows it once per frame. */
   const pullRef = useRef(0);
-  const dragRef = useRef({ active: false, startPull: 0 });
-  const snapRef = useRef<(target: number, velocity?: number) => void>(() => {});
+  /** Value waiting for the next frame. */
+  const pendingRef = useRef(0);
+  /** Value last written to the animated value. */
+  const appliedRef = useRef(0);
+  const rafRef = useRef(0);
+  /** Frame id and run token of the settle animation. */
+  const snapRafRef = useRef(0);
+  const snapTokenRef = useRef(0);
+  const dragRef = useRef({ active: false, startPull: 0, armed: false });
+  const snapRef = useRef<(target: number, curve?: SnapCurve) => void>(() => {});
+  // Stop any pending frame when the head unmounts.
+  useEffect(() => () => {
+    snapTokenRef.current += 1;
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    if (snapRafRef.current) cancelAnimationFrame(snapRafRef.current);
+    rafRef.current = 0;
+    snapRafRef.current = 0;
+  }, []);
 
-  useEffect(() => {
-    const id = pull.addListener(({ value }) => {
-      pullRef.current = value;
-    });
-    return () => pull.removeListener(id);
-  }, [pull]);
+  // Several touch moves can arrive inside one frame; the header must not run
+  // its whole update chain several times per frame.
+  const flushPull = () => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    if (appliedRef.current !== pendingRef.current) {
+      appliedRef.current = pendingRef.current;
+      pull.setValue(pendingRef.current);
+    }
+  };
 
   const setLevel = (level: number) => {
     const next = Math.max(0, Math.min(countRef.current, Math.round(level)));
@@ -177,23 +203,69 @@ export function ExpandableHero({
     return sum;
   };
 
-  const snapTo = (target: number, velocity = 0) => {
+  /** Symmetric ease-in-out curve: slow start, fast middle, slow stop. */
+  const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  /** Ease-out curve: fast start, soft landing. */
+  const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+
+  /** Stop the settle animation where it is; the head stays at its current value. */
+  const cancelSnap = () => {
+    snapTokenRef.current += 1;
+    if (snapRafRef.current) {
+      cancelAnimationFrame(snapRafRef.current);
+      snapRafRef.current = 0;
+    }
+  };
+
+  /**
+   * Glide to a group boundary. Every stop is a fixed group boundary; the
+   * duration grows a little with the distance so a short step stays snappy
+   * while a full open/close still feels calm. A normal settle eases in and out;
+   * the shoot back from the arrow zone ('out') leaves fast and lands softly.
+   * The glide runs on the same frame loop as the drag itself (one value write
+   * per frame), which is the cheapest path on the phone and never gets stuck.
+   */
+  const snapTo = (target: number, curve: SnapCurve = 'inOut') => {
     const max = countRef.current;
     const clamped = Math.max(0, Math.min(max, target));
     setLevel(clamped);
     const to = boundary(clamped);
+    cancelSnap();
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    appliedRef.current = pendingRef.current;
     const from = pullRef.current;
-    if (Math.abs(to - from) < 0.5 && velocity === 0) return;
-    // A fling keeps its momentum so the head feels like a physical sheet.
-    Animated.spring(pull, {
-      toValue: to,
-      velocity: Math.max(-3, Math.min(3, velocity)),
-      damping: 26,
-      stiffness: 230,
-      mass: 0.9,
-      overshootClamping: clamped === 0 || clamped === max,
-      useNativeDriver: false,
-    }).start();
+    if (Math.abs(to - from) < 0.5) {
+      pullRef.current = to;
+      pendingRef.current = to;
+      appliedRef.current = to;
+      pull.setValue(to);
+      return;
+    }
+    const distance = Math.abs(to - from);
+    const duration = curve === 'out'
+      ? Math.min(380, Math.max(200, 170 + distance * 0.75))
+      : Math.min(430, Math.max(230, 200 + distance * 0.9));
+    const ease = curve === 'out' ? easeOut : easeInOut;
+    const token = snapTokenRef.current;
+    const startTime = Date.now();
+    const step = () => {
+      if (snapTokenRef.current !== token) return;
+      const t = Math.min(1, (Date.now() - startTime) / duration);
+      const value = t >= 1 ? to : from + (to - from) * ease(t);
+      pullRef.current = value;
+      pendingRef.current = value;
+      appliedRef.current = value;
+      pull.setValue(value);
+      if (t < 1) {
+        snapRafRef.current = requestAnimationFrame(step);
+      } else {
+        snapRafRef.current = 0;
+      }
+    };
+    snapRafRef.current = requestAnimationFrame(step);
   };
   snapRef.current = snapTo;
 
@@ -225,19 +297,12 @@ export function ExpandableHero({
   // (rotation, language switch, more collections arriving).
   useEffect(() => {
     const max = groups.length;
-    if (max < countRef.current && levelRef.current > max) {
-      setLevel(max);
-    }
-    const target = boundary(Math.min(levelRef.current, max));
-    if (!dragRef.current.active && Math.abs(pullRef.current - target) > 1) {
-      Animated.spring(pull, {
-        toValue: target,
-        damping: 28,
-        stiffness: 240,
-        mass: 0.9,
-        overshootClamping: true,
-        useNativeDriver: false,
-      }).start();
+    const level = Math.min(levelRef.current, max);
+    if (level !== levelRef.current) setLevel(level);
+    if (dragRef.current.active) return;
+    const target = boundary(level);
+    if (Math.abs(pullRef.current - target) > 1) {
+      snapRef.current(level);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups.length, heights]);
@@ -247,14 +312,39 @@ export function ExpandableHero({
   // it never scrolls the page (the web glue does the same on the page level).
   // HeroDrag picks the gesture surface per platform: a native pan recognizer
   // on the phone (beats the ScrollView without a JS round trip) and a
-  // PanResponder on the web.
+  // PanResponder on the web (behind the page-level pull-to-refresh guard).
+  /** Settle the head after the finger let go. Safe to call more than once. */
+  const finishDrag = (vy: number) => {
+    if (!dragRef.current.active) return;
+    dragRef.current.active = false;
+    flushPull();
+    const max = countRef.current;
+    const pullNow = pullRef.current;
+    const armed = dragRef.current.armed;
+    dragRef.current.armed = false;
+    if (max > 0 && armed && pullNow - boundary(max) > OVER_CLOSE) {
+      // The drag started at the fully open head (the arrow) and was pulled
+      // further than the close threshold: shoot back to the closed head. The
+      // fast, soft landing comes from the ease-out curve.
+      snapRef.current(0, 'out');
+      return;
+    }
+    snapRef.current(project(pullNow, vy));
+  };
+
   const dragCallbacks: HeroDragCallbacks = {
     onBegin: () => {
-      pull.stopAnimation((v) => {
-        pullRef.current = v;
-      });
+      cancelSnap();
+      flushPull();
+      const start = pullRef.current;
+      pendingRef.current = start;
+      appliedRef.current = start;
       dragRef.current.active = true;
-      dragRef.current.startPull = pullRef.current;
+      dragRef.current.startPull = start;
+      // Only a drag that starts on the fully open head may stretch past the
+      // last group (and close on release). A single pull from above stops at
+      // the last group instead of dismissing the head by accident.
+      dragRef.current.armed = countRef.current > 0 && start >= boundary(countRef.current) - 2;
     },
     onMove: (dy) => {
       if (!dragRef.current.active) return;
@@ -264,23 +354,24 @@ export function ExpandableHero({
       let next: number;
       if (raw < 0) next = 0;
       else if (raw > maxPull) {
-        // Soft rubber band past the last group.
+        // Soft rubber band past the last group, only for the arrow pull.
         const over = raw - maxPull;
-        next = maxPull + (over * OVERPULL_MAX) / (over + OVERPULL_MAX * 2.2);
+        next = dragRef.current.armed
+          ? maxPull + (over * OVERPULL_MAX) / (over + OVERPULL_MAX * 2.2)
+          : maxPull;
       } else next = raw;
-      pull.setValue(next);
+      pullRef.current = next;
+      pendingRef.current = next;
+      if (!rafRef.current) {
+        rafRef.current = requestAnimationFrame(() => {
+          rafRef.current = 0;
+          appliedRef.current = pendingRef.current;
+          pull.setValue(pendingRef.current);
+        });
+      }
     },
-    onEnd: (vy) => {
-      if (!dragRef.current.active) return;
-      dragRef.current.active = false;
-      const target = project(pullRef.current, vy);
-      snapRef.current(target, vy);
-    },
-    onCancel: () => {
-      if (!dragRef.current.active) return;
-      dragRef.current.active = false;
-      snapRef.current(Math.round(levelRef.current), 0);
-    },
+    onEnd: (vy) => finishDrag(vy),
+    onCancel: () => finishDrag(0),
   };
 
   const hintOpen = groups.length > 0 && targetLevel < groups.length;
@@ -294,9 +385,33 @@ export function ExpandableHero({
     return { g, i, h, start };
   });
   const totalHeight = runningStart;
+  // Only the rubber-band zone past the last group grows; at rest it is 0.
+  // Every animated style stays an interpolation on every render (the value
+  // type never switches between a plain number and an animated node, which
+  // made the Fabric Animated layer spin on the phone).
   const overHeight = pull.interpolate({
-    inputRange: [0, totalHeight + OVERPULL_MAX],
+    inputRange: [totalHeight, totalHeight + OVERPULL_MAX],
     outputRange: [0, OVERPULL_MAX],
+    extrapolate: 'clamp',
+  });
+  // The arrow at the lower edge shows up once the head is pulled all the way
+  // down (all groups open) and stays visible while it is pulled further. It
+  // flips up past the close threshold: letting go now shoots the head closed.
+  const arrowFrom = Math.max(totalHeight - 14, totalHeight * 0.6);
+  const fadeEnd = Math.max(arrowFrom + 1, totalHeight);
+  const arrowOpacity = pull.interpolate({
+    inputRange: [arrowFrom, fadeEnd],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
+  const hintOpacity = pull.interpolate({
+    inputRange: [arrowFrom, fadeEnd],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const arrowTurn = pull.interpolate({
+    inputRange: [totalHeight + OVER_CLOSE - 3, totalHeight + OVER_CLOSE + 3],
+    outputRange: ['0deg', '180deg'],
     extrapolate: 'clamp',
   });
 
@@ -451,21 +566,58 @@ export function ExpandableHero({
             minHeight: 26,
           }}
         >
-          {hintOpen && hintLabel ? (
-            <Pressable
-              onPress={() => snapRef.current(Math.min(groups.length, levelRef.current + 1), 0)}
-              hitSlop={6}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                { flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.65 : 0.8 },
-              ]}
-            >
-              <ChevronDown size={14} color={fg} strokeWidth={2.4} />
-              <Text style={{ fontSize: 11.5, fontWeight: '700', color: fg }}>{hintLabel}</Text>
-            </Pressable>
-          ) : (
-            <View />
-          )}
+          <View style={{ minHeight: 26, justifyContent: 'center' }}>
+            {hintOpen && hintLabel ? (
+              <Animated.View style={{ opacity: hintOpacity }}>
+                <Pressable
+                  onPress={() => snapRef.current(Math.min(groups.length, levelRef.current + 1))}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    { flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.65 : 0.8 },
+                  ]}
+                >
+                  <ChevronDown size={14} color={fg} strokeWidth={2.4} />
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: fg }}>{hintLabel}</Text>
+                </Pressable>
+              </Animated.View>
+            ) : null}
+            {/* Arrow handle at the lower edge: visible when all groups are open.
+                Pulling it further down stretches the head; past the close
+                threshold the arrow flips up and letting go shoots the head
+                back to the closed position. It sits in the left slot of the
+                row (where the pull hint was), so it never covers the right
+                pill on any screen. */}
+            {groups.length > 0 ? (
+              <Animated.View
+                pointerEvents="none"
+                accessible={false}
+                importantForAccessibility="no-hide-descendants"
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  justifyContent: 'center',
+                  opacity: arrowOpacity,
+                }}
+              >
+                <Animated.View
+                  style={{
+                    width: 44,
+                    height: 26,
+                    borderRadius: 13,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: rgbaHelper(fg, 0.18),
+                    transform: [{ rotate: arrowTurn }],
+                  }}
+                >
+                  <ArrowDown size={15} color={fg} strokeWidth={2.6} />
+                </Animated.View>
+              </Animated.View>
+            ) : null}
+          </View>
           {onOpenAll && openAllLabel ? (
             <Pressable
               onPress={onOpenAll}
