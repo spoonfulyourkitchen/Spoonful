@@ -150,8 +150,16 @@ export function thumbUrl(uri?: string | null, width = 480): string | undefined {
   return value;
 }
 
+// Flickr serves every photo in fixed sizes; the stored _b (1024 px) has a
+// small _m (240 px) sibling that keeps the aspect ratio.
+function flickrTiny(uri: string): string | undefined {
+  const match = /^https?:\/\/(?:live|farm\d*)\.staticflickr\.com\/(\d+)\/(\d+_[0-9a-z]+)(?:_[a-z0-9]+)?\.jpe?g$/i.exec(uri);
+  if (!match) return undefined;
+  return `https://live.staticflickr.com/${match[1]}/${match[2]}_m.jpg`;
+}
+
 /**
- * Tiny blurred preview (about 1 kB) that shows at once while the real photo
+ * Tiny blurred preview (a few kB) that shows at once while the real photo
  * loads, so a card never waits on a skeleton or an empty box.
  */
 export function tinyUrl(uri?: string | null): string | undefined {
@@ -163,6 +171,7 @@ export function tinyUrl(uri?: string | null): string | undefined {
       return wikimediaDirect(value, 120) ?? undefined;
     }
     if (value.includes('/storage/v1/object/public/')) return supabaseRender(value, 24, 25, 'cover');
+    if (value.includes('.staticflickr.com/')) return flickrTiny(value);
   } catch {}
   return undefined;
 }

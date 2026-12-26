@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
-  PanResponder,
   Pressable,
   Text,
   View,
@@ -11,6 +10,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react-native';
 import { colors, fonts, mutedOn, readableText, rgbaHelper } from '../theme';
+import { HeroDrag } from './HeroDrag';
+import type { HeroDragCallbacks } from './hero-drag.types';
 import { MenuOrb } from './ui';
 
 /**
@@ -121,7 +122,6 @@ export function ExpandableHero({
   openAllLabel,
   openAllCount,
   hintLabel,
-  onDragChange,
   style,
   paddingBottom = 16,
 }: {
@@ -138,8 +138,6 @@ export function ExpandableHero({
   openAllLabel?: string;
   openAllCount?: number;
   hintLabel?: string;
-  /** Tells a parent list/scroll view to keep still while a finger is on the head. */
-  onDragChange?: (active: boolean) => void;
   style?: StyleProp<ViewStyle>;
   paddingBottom?: number;
 }) {
@@ -157,9 +155,6 @@ export function ExpandableHero({
   const pullRef = useRef(0);
   const dragRef = useRef({ active: false, startPull: 0 });
   const snapRef = useRef<(target: number, velocity?: number) => void>(() => {});
-  const onDragChangeRef = useRef(onDragChange);
-  onDragChangeRef.current = onDragChange;
-  useEffect(() => () => onDragChangeRef.current?.(false), []);
 
   useEffect(() => {
     const id = pull.addListener(({ value }) => {
@@ -247,60 +242,46 @@ export function ExpandableHero({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups.length, heights]);
 
-  const pan = useRef(
-    PanResponder.create({
-      // A finger on the head belongs to the head only: pulling down opens it,
-      // dragging up closes it, and an upward drag on a closed head does
-      // nothing - it never scrolls the page. Touches on the head are claimed
-      // at touch-down (chips and buttons are deeper and claim first), which
-      // blocks the native ScrollView/FlatList from taking the gesture - the
-      // same rule webapp/src/web/glue.ts applies on the web. Horizontal child
-      // gestures (meal chip swipe) may still take over.
-      // Do not claim at touch-down: that would starve horizontal child
-      // gestures (meal chip swipe) of the move events they need to claim.
-      // Claim on vertical move instead; the head is deeper than the native
-      // ScrollView/FlatList, so a vertical drag on the head wins over scroll.
-      onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponderCapture: (_e, g) =>
-        Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
-      onMoveShouldSetPanResponder: (_e, g) =>
-        Math.abs(g.dy) >= 7 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.2,
-      onPanResponderTerminationRequest: (_e, g) => Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
-      onPanResponderGrant: () => {
-        onDragChangeRef.current?.(true);
-        pull.stopAnimation((v) => {
-          pullRef.current = v;
-        });
-        dragRef.current.active = true;
-        dragRef.current.startPull = pullRef.current;
-      },
-      onPanResponderMove: (_e, g) => {
-        const max = countRef.current;
-        const maxPull = boundary(max);
-        const raw = dragRef.current.startPull + g.dy;
-        let next: number;
-        if (raw < 0) next = 0;
-        else if (raw > maxPull) {
-          // Soft rubber band past the last group.
-          const over = raw - maxPull;
-          next = maxPull + (over * OVERPULL_MAX) / (over + OVERPULL_MAX * 2.2);
-        } else next = raw;
-        pull.setValue(next);
-      },
-      onPanResponderRelease: (_e, g) => {
-        onDragChangeRef.current?.(false);
-        dragRef.current.active = false;
-        const current = pullRef.current;
-        const target = project(current, g.vy);
-        snapRef.current(target, g.vy);
-      },
-      onPanResponderTerminate: () => {
-        onDragChangeRef.current?.(false);
-        dragRef.current.active = false;
-        snapRef.current(Math.round(levelRef.current), 0);
-      },
-    }),
-  ).current;
+  // A finger on the head belongs to the head only: pulling down opens it,
+  // dragging up closes it, and an upward drag on a closed head does nothing -
+  // it never scrolls the page (the web glue does the same on the page level).
+  // HeroDrag picks the gesture surface per platform: a native pan recognizer
+  // on the phone (beats the ScrollView without a JS round trip) and a
+  // PanResponder on the web.
+  const dragCallbacks: HeroDragCallbacks = {
+    onBegin: () => {
+      pull.stopAnimation((v) => {
+        pullRef.current = v;
+      });
+      dragRef.current.active = true;
+      dragRef.current.startPull = pullRef.current;
+    },
+    onMove: (dy) => {
+      if (!dragRef.current.active) return;
+      const max = countRef.current;
+      const maxPull = boundary(max);
+      const raw = dragRef.current.startPull + dy;
+      let next: number;
+      if (raw < 0) next = 0;
+      else if (raw > maxPull) {
+        // Soft rubber band past the last group.
+        const over = raw - maxPull;
+        next = maxPull + (over * OVERPULL_MAX) / (over + OVERPULL_MAX * 2.2);
+      } else next = raw;
+      pull.setValue(next);
+    },
+    onEnd: (vy) => {
+      if (!dragRef.current.active) return;
+      dragRef.current.active = false;
+      const target = project(pullRef.current, vy);
+      snapRef.current(target, vy);
+    },
+    onCancel: () => {
+      if (!dragRef.current.active) return;
+      dragRef.current.active = false;
+      snapRef.current(Math.round(levelRef.current), 0);
+    },
+  };
 
   const hintOpen = groups.length > 0 && targetLevel < groups.length;
 
@@ -326,19 +307,8 @@ export function ExpandableHero({
   const measureAnim = pull.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' });
 
   return (
-    <View
-      {...pan.panHandlers}
-      // Disable the parent list's scroll for the whole touch on the head, so
-      // FlatList/ScrollView cannot steal a vertical pull before the head's
-      // pan responder claims it (it claims on vertical move, not touch-down,
-      // so horizontal child gestures such as the meal-chip swipe survive).
-      onTouchStart={() => onDragChangeRef.current?.(true)}
-      onTouchEnd={() => onDragChangeRef.current?.(false)}
-      onTouchCancel={() => onDragChangeRef.current?.(false)}
-      // Must stay a prop, not a style entry: webapp/src/web/glue.ts
-      // (guardPullToRefresh) looks for [data-pull-head="1"] on the DOM node.
-      // React Native Web hyphenates the camelCase key to data-pull-head.
-      {...({ dataSet: { pullHead: '1' } } as any)}
+    <HeroDrag
+      callbacks={dragCallbacks}
       style={[
         {
           marginHorizontal: -18,
@@ -525,7 +495,7 @@ export function ExpandableHero({
           ) : null}
         </View>
       </View>
-    </View>
+    </HeroDrag>
   );
 }
 

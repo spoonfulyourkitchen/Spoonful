@@ -96,7 +96,6 @@ export function LibraryScreen() {
   const { width: windowWidth } = useWindowDimensions();
   
   const tileWidth = Math.floor((windowWidth - 36 - 12) / 2);
-  const [heroDrag, setHeroDrag] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [cuisine, setCuisine] = useState('all');
@@ -139,6 +138,8 @@ export function LibraryScreen() {
   // Swipe only belongs to the four exclusive meal chips. The gesture captures
   // horizontal drags on that row, follows the finger a little, and releases
   // into the next/previous meal with a short spring. Other filters are taps.
+  // The head's own drag (HeroDrag) fails on a horizontal move (failOffsetX),
+  // so a swipe that starts between the chips still belongs to this row.
   const mealPan = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_e, g) =>
@@ -755,7 +756,6 @@ export function LibraryScreen() {
         eyebrow={t('library.explore')}
         title={t('library.title')}
         right={cuisineButton}
-        onDragChange={setHeroDrag}
         style={{ marginBottom: 14 }}
         subtitleNode={
           <CountUp
@@ -929,7 +929,6 @@ export function LibraryScreen() {
         keyExtractor={(r) => r.id}
         columnWrapperStyle={groupByTime ? undefined : { gap: 12, alignItems: 'flex-start' }}
         contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 0, paddingBottom: 96 + insets.bottom, gap: 12 }}
-        scrollEnabled={!heroDrag}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         onScroll={tabScrollHandler}

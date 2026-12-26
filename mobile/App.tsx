@@ -2,6 +2,7 @@ import React, { Component, useSyncExternalStore, useEffect, useState } from 'rea
 import { View, Text, Pressable, KeyboardAvoidingView, Platform, StatusBar } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureRoot } from './src/components/GestureRoot';
 import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ConvexAuthProvider, useConvexAuth, useQuery } from './src/lib/convex-auth';
@@ -290,6 +291,7 @@ export default function App() {
   
 
   return (
+    <GestureRoot>
     <SafeAreaProvider>
       <StatusBar barStyle={colors.dark ? 'light-content' : 'dark-content'} />
       <I18nProvider>
@@ -323,5 +325,6 @@ export default function App() {
       </I18nProvider>
       <ThemeInkHost />
     </SafeAreaProvider>
+    </GestureRoot>
   );
 }

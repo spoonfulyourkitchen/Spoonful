@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Image, LayoutChangeEvent, Platform, StyleProp, View, ViewStyle } from 'react-native';
 
-import { imageSource, isThumbUrl, tinyUrl } from '../lib/image-url';
+import { IMAGE_HEADERS, imageSource, isThumbUrl, tinyUrl } from '../lib/image-url';
 import { clampCrop, getCrop, isCropDefault, type PhotoCrop } from '../lib/photo-crop';
 
 /**
- * Photo with an instant blurred preview: a tiny copy (about 1 kB) paints right
+ * Photo with an instant blurred preview: a tiny copy (a few kB) paints right
  * away, the real thumbnail fades in on top once it is decoded. No skeleton, no
  * empty card while the network works.
  */
@@ -34,7 +34,10 @@ export function CroppedImage({
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [tryOriginal, setTryOriginal] = useState(false);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  // The tiny preview stays under the real photo until its fade-in has
+  // finished; unmounting it at onLoad would flash the empty card background
+  // for the length of the fade.
+  const [fadeDone, setFadeDone] = useState(false);
   const fade = useRef(new Animated.Value(0)).current;
   const loadedRef = useRef(false);
 
@@ -75,20 +78,21 @@ export function CroppedImage({
     }
     if (!loadedRef.current) {
       loadedRef.current = true;
-      setLoaded(true);
       fade.setValue(0);
       Animated.timing(fade, {
         toValue: 1,
         duration: 170,
         useNativeDriver: Platform.OS !== 'web',
-      }).start();
+      }).start(({ finished }) => {
+        if (finished) setFadeDone(true);
+      });
       onLoad?.();
     }
   };
 
   useEffect(() => {
     loadedRef.current = false;
-    setLoaded(false);
+    setFadeDone(false);
     setTryOriginal(false);
     fade.setValue(0);
   }, [uri, thumbWidth, fade]);
@@ -98,7 +102,7 @@ export function CroppedImage({
     [source, uri, thumbWidth, tryOriginal],
   );
   const tiny = useMemo(() => (!source && thumbWidth ? tinyUrl(uri) : undefined), [source, thumbWidth, uri]);
-  const tinyShown = !!tiny && !loaded;
+  const tinyShown = !!tiny && !fadeDone;
 
   const onLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
@@ -153,7 +157,7 @@ export function CroppedImage({
           <>
             {tinyShown ? (
               <Image
-                source={{ uri: tiny as string }}
+                source={{ uri: tiny as string, headers: IMAGE_HEADERS }}
                 resizeMode="cover"
                 blurRadius={16}
                 style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', transform: [{ scale: 1.18 }] }}

@@ -6,7 +6,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   removeItem: jest.fn(async () => undefined),
 }));
 
-import { imageSource, isThumbUrl, thumbUrl } from '../src/lib/image-url';
+import { imageSource, isThumbUrl, thumbUrl, tinyUrl } from '../src/lib/image-url';
 import { at, parseNum, withTimeout } from '../src/lib/safe';
 import { clearCrashLog, crashCount, getCrashLog, hydrateCrashLog, recordError } from '../src/lib/crash-log';
 
@@ -46,6 +46,27 @@ describe('thumbUrl', () => {
     expect(withThumb?.headers['User-Agent']).toContain('Spoonful');
     expect(imageSource(url)?.uri).toBe(url);
     expect(imageSource(url, 200, true)?.uri).toBe(url);
+  });
+});
+
+describe('tinyUrl', () => {
+  test('Wikimedia: 120-px-Vorschau über den direkten Thumb-Pfad', () => {
+    const tiny = tinyUrl('https://commons.wikimedia.org/wiki/Special:FilePath/Ali-nazik-2.jpg?width=400');
+    expect(tiny).toBe('https://upload.wikimedia.org/wikipedia/commons/thumb/c/c3/Ali-nazik-2.jpg/120px-Ali-nazik-2.jpg');
+  });
+
+  test('Flickr: _b wird zu _m (240 px), Größen-Suffix wird ersetzt', () => {
+    expect(tinyUrl('https://live.staticflickr.com/3214/3138625859_b928e5227e_b.jpg')).toBe(
+      'https://live.staticflickr.com/3214/3138625859_b928e5227e_m.jpg',
+    );
+    expect(tinyUrl('https://farm5.staticflickr.com/3214/3138625859_b928e5227e_z.jpg')).toBe(
+      'https://live.staticflickr.com/3214/3138625859_b928e5227e_m.jpg',
+    );
+  });
+
+  test('ohne bekannten Bilddienst keine Vorschau', () => {
+    expect(tinyUrl('https://example.com/a.jpg')).toBeUndefined();
+    expect(tinyUrl(null)).toBeUndefined();
   });
 });
 
